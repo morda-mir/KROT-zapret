@@ -143,7 +143,7 @@ public sealed class ServiceEngineTests
             });
 
         Assert.Equal(ChannelState.WorkingPreset, Channel(engine, ServiceId.YouTube, "site").State);
-        Assert.Equal(ChannelState.WaitingForActivity, Channel(engine, ServiceId.YouTube, "video").State);
+        Assert.Equal(ChannelState.WorkingPreset, Channel(engine, ServiceId.YouTube, "video").State);
 
         await engine.StopAsync(CancellationToken.None);
     }
@@ -243,12 +243,13 @@ public sealed class ServiceEngineTests
     }
 
     [Fact]
-    public async Task YouTubeVideo_TracksCurrentVideoTrafficAndClearsItOnRecheck()
+    public async Task YouTubeVideo_FallsBackToConfirmedTcpAfterQuicTimeoutAndRecheck()
     {
         var processManager = new OutputProcessManager();
+        var log = new RecordingLog();
         var engine = CreateEngine(
             processManager,
-            new RecordingLog(),
+            log,
             udpConfirmationTimeout: TimeSpan.FromMilliseconds(40),
             recentUdpConfirmationGrace: TimeSpan.Zero,
             probe: new CallbackProbe(_ => true));
@@ -258,24 +259,28 @@ public sealed class ServiceEngineTests
         await engine.StartAsync(options, CancellationToken.None);
         try
         {
-            Assert.Equal(ChannelState.WaitingForActivity, Channel(engine, ServiceId.YouTube, "video").State);
+            var tcpStrategy = Channel(engine, ServiceId.YouTube, "site").StrategyId;
+            Assert.Equal(ChannelState.WorkingPreset, Channel(engine, ServiceId.YouTube, "video").State);
+            Assert.Equal(tcpStrategy, Channel(engine, ServiceId.YouTube, "video").StrategyId);
             processManager.Emit("KROT_UDP_ACTIVITY|youtube_quic");
             processManager.Emit("KROT_UDP_WINNER|youtube_quic|quic-01-google-r6");
-            Assert.Equal(ChannelState.WorkingPreset, Channel(engine, ServiceId.YouTube, "video").State);
+            Assert.Equal("quic-01-google-r6", Channel(engine, ServiceId.YouTube, "video").StrategyId);
 
             processManager.Emit("KROT_UDP_ACTIVITY|youtube_quic");
-            Assert.Equal(ChannelState.Testing, Channel(engine, ServiceId.YouTube, "video").State);
+            Assert.Equal(tcpStrategy, Channel(engine, ServiceId.YouTube, "video").StrategyId);
             await WaitUntilAsync(
-                () => Channel(engine, ServiceId.YouTube, "video").State == ChannelState.Failed,
+                () => log.InfoEvents.Contains("preset.udp.failed"),
                 TimeSpan.FromSeconds(2));
-            Assert.Equal(ChannelState.WorkingPreset, Channel(engine, ServiceId.YouTube, "site").State);
+            Assert.Equal(ChannelState.WorkingPreset, Channel(engine, ServiceId.YouTube, "video").State);
+            Assert.Equal(tcpStrategy, Channel(engine, ServiceId.YouTube, "video").StrategyId);
 
             processManager.Emit("KROT_UDP_WINNER|youtube_quic|quic-02-google-r11");
             processManager.Emit("KROT_UDP_TRAFFIC|youtube_quic");
             Assert.Equal("quic-02-google-r11", Channel(engine, ServiceId.YouTube, "video").StrategyId);
             await engine.RefreshServiceAsync(ServiceId.YouTube, CancellationToken.None);
             Assert.Equal(1, processManager.RestartVoiceCount);
-            Assert.Equal(ChannelState.WaitingForActivity, Channel(engine, ServiceId.YouTube, "video").State);
+            Assert.Equal(ChannelState.WorkingPreset, Channel(engine, ServiceId.YouTube, "video").State);
+            Assert.Equal(Channel(engine, ServiceId.YouTube, "site").StrategyId, Channel(engine, ServiceId.YouTube, "video").StrategyId);
         }
         finally
         {
@@ -284,12 +289,13 @@ public sealed class ServiceEngineTests
     }
 
     [Fact]
-    public async Task YouTubeVideo_KeepsRecentTrafficVisibleAndMarksUnansweredFlowFailed()
+    public async Task YouTubeVideo_KeepsRecentQuicConfirmationUntilTimeout()
     {
         var processManager = new OutputProcessManager();
+        var log = new RecordingLog();
         var engine = CreateEngine(
             processManager,
-            new RecordingLog(),
+            log,
             udpConfirmationTimeout: TimeSpan.FromMilliseconds(150));
         var options = new KrotStartOptions();
         options.Services.Add(ServiceId.YouTube);
@@ -299,12 +305,38 @@ public sealed class ServiceEngineTests
         {
             processManager.Emit("KROT_UDP_WINNER|youtube_quic|quic-01-google-r6");
             processManager.Emit("KROT_UDP_ACTIVITY|youtube_quic");
-            Assert.Equal(ChannelState.WorkingPreset, Channel(engine, ServiceId.YouTube, "video").State);
+            Assert.Equal("quic-01-google-r6", Channel(engine, ServiceId.YouTube, "video").StrategyId);
 
             await WaitUntilAsync(
-                () => Channel(engine, ServiceId.YouTube, "video").State == ChannelState.Failed,
+                () => log.InfoEvents.Contains("preset.udp.failed"),
                 TimeSpan.FromSeconds(2));
+            Assert.Equal(Channel(engine, ServiceId.YouTube, "site").StrategyId, Channel(engine, ServiceId.YouTube, "video").StrategyId);
             processManager.Emit("KROT_UDP_TRAFFIC|youtube_quic");
+            Assert.Equal("quic-01-google-r6", Channel(engine, ServiceId.YouTube, "video").StrategyId);
+        }
+        finally
+        {
+            await engine.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task YouTubeVideo_ReportsFailureUntilVideoTrafficRespondsWhenTcpFails()
+    {
+        var processManager = new OutputProcessManager();
+        var engine = CreateEngine(processManager, new RecordingLog());
+        var options = new KrotStartOptions();
+        options.Services.Add(ServiceId.YouTube);
+        await engine.StartAsync(options, CancellationToken.None);
+        try
+        {
+            await engine.RefreshServiceAsync(ServiceId.YouTube, CancellationToken.None);
+
+            Assert.Equal(ChannelState.Failed, Channel(engine, ServiceId.YouTube, "site").State);
+            Assert.Equal(ChannelState.Failed, Channel(engine, ServiceId.YouTube, "video").State);
+
+            processManager.Emit("KROT_UDP_TRAFFIC|youtube_quic");
+            Assert.Equal(ChannelState.Failed, Channel(engine, ServiceId.YouTube, "site").State);
             Assert.Equal(ChannelState.WorkingPreset, Channel(engine, ServiceId.YouTube, "video").State);
         }
         finally

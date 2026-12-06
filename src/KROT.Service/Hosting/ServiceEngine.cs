@@ -1370,13 +1370,13 @@ public sealed class ServiceEngine
             return UdpChannelState("discord_voice");
         }
 
-        var tcp = TcpChannelState(serviceId);
-        if (serviceId == ServiceId.YouTube && channelId == "video")
+        if (serviceId == ServiceId.YouTube && channelId == "video"
+            && UdpChannelConfirmed("youtube_quic"))
         {
-            return tcp == ChannelState.Failed ? tcp : UdpChannelState("youtube_quic");
+            return ChannelState.WorkingPreset;
         }
 
-        return tcp;
+        return TcpChannelState(serviceId);
     }
 
     private bool UdpChannelConfirmed(string channel)
@@ -1473,14 +1473,9 @@ public sealed class ServiceEngine
 
         if (serviceId == ServiceId.YouTube)
         {
-            if (channelId == "video")
-            {
-                return UdpChannelConfirmed("youtube_quic")
-                    ? _activeSelection.YouTubeQuic
-                    : string.Empty;
-            }
-
-            return _activeSelection.YouTubeTcp;
+            return channelId == "video" && UdpChannelConfirmed("youtube_quic")
+                ? _activeSelection.YouTubeQuic
+                : _activeSelection.YouTubeTcp;
         }
 
         if (serviceId == ServiceId.Telegram)

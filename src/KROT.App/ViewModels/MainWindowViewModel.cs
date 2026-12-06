@@ -1041,7 +1041,8 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         {
             channel.Tooltip = _localization.Get(channel.State switch
             {
-                ChannelState.WorkingPreset => "Channel.YouTube.Video.Confirmed",
+                ChannelState.WorkingDirect or ChannelState.WorkingPreset => "Channel.YouTube.Video.Confirmed",
+                ChannelState.Testing or ChannelState.Searching => "Channel.YouTube.Video.Checking",
                 ChannelState.WaitingForActivity => "Channel.YouTube.Video.Waiting",
                 ChannelState.Failed => "Channel.YouTube.Video.Failed",
                 _ => channel.TooltipKey
