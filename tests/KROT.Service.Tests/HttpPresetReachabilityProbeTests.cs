@@ -63,6 +63,23 @@ public sealed class HttpPresetReachabilityProbeTests
     }
 
     [Theory]
+    [InlineData(204, true)]
+    [InlineData(200, false)]
+    [InlineData(302, false)]
+    [InlineData(403, false)]
+    [InlineData(429, false)]
+    [InlineData(451, false)]
+    public void YouTubeProbe_RequiresTheExpectedResponse(int statusCode, bool reachable)
+    {
+        var endpoint = new HttpPresetReachabilityProbe.EndpointDefinition(
+            "site", new Uri("https://www.youtube.com/generate_204"), required: true,
+            expectedStatus: 204);
+        var result = HttpPresetReachabilityProbe.EndpointProbeResult.Response(endpoint, statusCode);
+
+        Assert.Equal(reachable, HttpPresetReachabilityProbe.RequiredEndpointsReachable(new[] { result }));
+    }
+
+    [Theory]
     [MemberData(nameof(FailureCases))]
     public void DescribeRequestFailure_ReportsUsefulNetworkCategory(
         Exception inner,

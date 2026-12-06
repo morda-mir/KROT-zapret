@@ -1,16 +1,16 @@
 {
   "schemaVersion": 1,
-  "activeZapret2": "zapret2-v1.0.5.2",
+  "activeZapret2": "zapret2-v1.0.8",
   "legacyZapret1": "zapret1-v72.13",
-  "activeTelegramProxy": "tg-ws-proxy-v1.10.4",
+  "activeTelegramProxy": "tg-ws-proxy-v1.12.0",
   "fakeRuntimeOnly": false,
   "files": [
     {
-      "runtimeId": "tg-ws-proxy-v1.10.4",
-      "relativePath": "telegram/tg-ws-proxy-v1.10.4/TgWsProxy_console.exe",
-      "version": "v1.10.4",
-      "sha256": "a8c3e1ef738a2cf4bb7b9480bc620ab4a259cdd82a2b70a1c98283c55586575d",
-      "sourceUrl": "https://github.com/Flowseal/tg-ws-proxy/tree/v1.10.4"
+      "runtimeId": "tg-ws-proxy-v1.12.0",
+      "relativePath": "telegram/tg-ws-proxy-v1.12.0/TgWsProxy_console.exe",
+      "version": "v1.12.0",
+      "sha256": "a64a183db95a280c3041bf841d0936a027b7b72d359f135f920cd9d7c45bf665",
+      "sourceUrl": "https://github.com/Flowseal/tg-ws-proxy/tree/v1.12.0"
     },
     {
       "runtimeId": "shared",
@@ -139,52 +139,52 @@
       "sourceUrl": "https://github.com/morda-mir/KROT-zapret"
     },
     {
-      "runtimeId": "zapret2-v1.0.5.2",
-      "relativePath": "zapret2-v1.0.5.2/winws2.exe",
-      "version": "v1.0.5.2",
-      "sha256": "eb9807972c15f05a00416b0549d766a71c9186f8101d406e3cc6c16278164d9e",
-      "sourceUrl": "https://github.com/bol-van/zapret2/releases/download/v1.0.5.2/zapret2-v1.0.5.2.zip"
+      "runtimeId": "zapret2-v1.0.8",
+      "relativePath": "zapret2-v1.0.8/winws2.exe",
+      "version": "v1.0.8",
+      "sha256": "9118b6b67c9f666f22c86f79323937b8f0d79f4358f1eec96f6c00cbdd61bed6",
+      "sourceUrl": "https://github.com/bol-van/zapret2/releases/download/v1.0.8/zapret2-v1.0.8.zip"
     },
     {
-      "runtimeId": "zapret2-v1.0.5.2",
-      "relativePath": "zapret2-v1.0.5.2/WinDivert.dll",
-      "version": "v1.0.5.2",
+      "runtimeId": "zapret2-v1.0.8",
+      "relativePath": "zapret2-v1.0.8/WinDivert.dll",
+      "version": "v1.0.8",
       "sha256": "16abd6a029e65557c6a309bea7b13bf81fff4e193567582e1cddbf6719f323e0",
-      "sourceUrl": "https://github.com/bol-van/zapret2/releases/download/v1.0.5.2/zapret2-v1.0.5.2.zip"
+      "sourceUrl": "https://github.com/bol-van/zapret2/releases/download/v1.0.8/zapret2-v1.0.8.zip"
     },
     {
-      "runtimeId": "zapret2-v1.0.5.2",
-      "relativePath": "zapret2-v1.0.5.2/WinDivert64.sys",
-      "version": "v1.0.5.2",
+      "runtimeId": "zapret2-v1.0.8",
+      "relativePath": "zapret2-v1.0.8/WinDivert64.sys",
+      "version": "v1.0.8",
       "sha256": "8da085332782708d8767bcace5327a6ec7283c17cfb85e40b03cd2323a90ddc2",
-      "sourceUrl": "https://github.com/bol-van/zapret2/releases/download/v1.0.5.2/zapret2-v1.0.5.2.zip"
+      "sourceUrl": "https://github.com/bol-van/zapret2/releases/download/v1.0.8/zapret2-v1.0.8.zip"
     },
     {
-      "runtimeId": "zapret2-v1.0.5.2",
-      "relativePath": "zapret2-v1.0.5.2/lua/zapret-lib.lua",
-      "version": "v1.0.5.2",
-      "sha256": "b67a470f23b00a8d6e732c4e5135a39b224511e0b71809d5f4616adf62674980",
-      "sourceUrl": "https://github.com/bol-van/zapret2/releases/download/v1.0.5.2/zapret2-v1.0.5.2.zip"
+      "runtimeId": "zapret2-v1.0.8",
+      "relativePath": "zapret2-v1.0.8/lua/zapret-lib.lua",
+      "version": "v1.0.8",
+      "sha256": "79046853613128d8fcba19921a90ec91187f877ead6b893b155c1d7f7804e74e",
+      "sourceUrl": "https://github.com/bol-van/zapret2/releases/download/v1.0.8/zapret2-v1.0.8.zip"
     },
     {
-      "runtimeId": "zapret2-v1.0.5.2",
-      "relativePath": "zapret2-v1.0.5.2/lua/zapret-antidpi.lua",
-      "version": "v1.0.5.2",
-      "sha256": "31c9dd75b0bd55e98e5306293f2be81e9d2ecadcbbf9157394ff37dcff7dc85a",
-      "sourceUrl": "https://github.com/bol-van/zapret2/releases/download/v1.0.5.2/zapret2-v1.0.5.2.zip"
+      "runtimeId": "zapret2-v1.0.8",
+      "relativePath": "zapret2-v1.0.8/lua/zapret-antidpi.lua",
+      "version": "v1.0.8",
+      "sha256": "ff6165a12d37915a98caef6462fe5bdd0138e567e447d1f65e33b5bb4e398424",
+      "sourceUrl": "https://github.com/bol-van/zapret2/releases/download/v1.0.8/zapret2-v1.0.8.zip"
     },
     {
-      "runtimeId": "zapret2-v1.0.5.2",
-      "relativePath": "zapret2-v1.0.5.2/lua/zapret-auto.lua",
-      "version": "v1.0.5.2",
-      "sha256": "c2028f544134b0dec33f054ac54fe4f2315d969ba034601456f72017fd5f8528",
-      "sourceUrl": "https://github.com/bol-van/zapret2/releases/download/v1.0.5.2/zapret2-v1.0.5.2.zip"
+      "runtimeId": "zapret2-v1.0.8",
+      "relativePath": "zapret2-v1.0.8/lua/zapret-auto.lua",
+      "version": "v1.0.8",
+      "sha256": "030eb5e592438f47bc22d8f425f000f193649f80078aaebeb4e2f91622e9f4c6",
+      "sourceUrl": "https://github.com/bol-van/zapret2/releases/download/v1.0.8/zapret2-v1.0.8.zip"
     },
     {
-      "runtimeId": "zapret2-v1.0.5.2",
-      "relativePath": "zapret2-v1.0.5.2/lua/krot-auto.lua",
-      "version": "krot-3",
-      "sha256": "98f74645cbbd073356a56e769def289444358827d8e73f5b6552b782fec2683d",
+      "runtimeId": "zapret2-v1.0.8",
+      "relativePath": "zapret2-v1.0.8/lua/krot-auto.lua",
+      "version": "krot-4",
+      "sha256": "c128cc3b7f37fc321245d9d4154f1f82c1e7df5bb45958243190dba7d43bde92",
       "sourceUrl": "https://github.com/morda-mir/KROT-zapret"
     },
     {

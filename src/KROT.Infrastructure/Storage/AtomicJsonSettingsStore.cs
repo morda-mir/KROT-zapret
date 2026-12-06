@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using KROT.Core.Contracts;
 using KROT.Core.Models;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace KROT.Infrastructure.Storage;
 
@@ -37,9 +38,8 @@ public sealed class AtomicJsonSettingsStore : ISettingsStore
         try
         {
             var json = await ReadAllTextAsync(_path, cancellationToken).ConfigureAwait(false);
-            var loaded = JsonConvert.DeserializeObject<KrotSettings>(json, _serializerSettings)
-                ?? new KrotSettings();
-            return await NormalizeAndPersistAsync(loaded, cancellationToken)
+            var loaded = ReadCompatibleSettings(json, out var repaired);
+            return await NormalizeAndPersistAsync(loaded, repaired, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (Exception mainException)
@@ -56,10 +56,7 @@ public sealed class AtomicJsonSettingsStore : ISettingsStore
             try
             {
                 var json = await ReadAllTextAsync(backup, cancellationToken).ConfigureAwait(false);
-                var loaded = JsonConvert.DeserializeObject<KrotSettings>(
-                        json,
-                        _serializerSettings)
-                    ?? new KrotSettings();
+                var loaded = ReadCompatibleSettings(json, out _);
                 var normalized = Normalize(loaded);
                 await SaveAsync(normalized, cancellationToken).ConfigureAwait(false);
                 return normalized;
@@ -72,6 +69,48 @@ public sealed class AtomicJsonSettingsStore : ISettingsStore
                 return defaults;
             }
         }
+    }
+
+    private KrotSettings ReadCompatibleSettings(string json, out bool repaired)
+    {
+        var document = JObject.Parse(json);
+        var serializer = JsonSerializer.Create(_serializerSettings);
+        var removedValue = false;
+        if (document.GetValue(nameof(KrotSettings.Services), StringComparison.OrdinalIgnoreCase) is JArray services)
+        {
+            foreach (var token in services.ToArray())
+            {
+                try
+                {
+                    if (token is JObject service
+                        && service.GetValue(nameof(ServiceSelection.Id), StringComparison.OrdinalIgnoreCase) != null
+                        && service.ToObject<ServiceSelection>(serializer) != null)
+                    {
+                        continue;
+                    }
+                }
+                catch (JsonException)
+                {
+                    // Skip incompatible service entries as a unit.
+                }
+
+                token.Remove();
+                removedValue = true;
+            }
+        }
+
+        serializer.Error += (_, args) =>
+        {
+            if (args.ErrorContext.Error is JsonException
+                && !string.IsNullOrEmpty(args.ErrorContext.Path))
+            {
+                args.ErrorContext.Handled = true;
+                removedValue = true;
+            }
+        };
+        var settings = document.ToObject<KrotSettings>(serializer) ?? new KrotSettings();
+        repaired = removedValue;
+        return settings;
     }
 
     public async Task SaveAsync(KrotSettings settings, CancellationToken cancellationToken)
@@ -172,10 +211,11 @@ public sealed class AtomicJsonSettingsStore : ISettingsStore
 
     private async Task<KrotSettings> NormalizeAndPersistAsync(
         KrotSettings settings,
+        bool repaired,
         CancellationToken cancellationToken)
     {
-        var requiresRewrite =
-            settings.SchemaVersion != KrotSettings.CurrentSchemaVersion
+        var requiresRewrite = repaired
+            || settings.SchemaVersion != KrotSettings.CurrentSchemaVersion
             || !string.Equals(settings.Language, "ru", StringComparison.OrdinalIgnoreCase)
                && !string.Equals(settings.Language, "en", StringComparison.OrdinalIgnoreCase)
             || settings.LastUpdateNotificationVersion == null

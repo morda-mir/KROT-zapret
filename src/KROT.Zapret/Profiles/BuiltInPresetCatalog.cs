@@ -9,6 +9,7 @@ namespace KROT.Zapret.Profiles;
 public sealed class BuiltInPresetCatalog
 {
     private const string LegacyRuntimeId = "zapret1-v72.13";
+    private const string DiscordVoicePorts = "19294-19344,50000-50100";
     private readonly string _runtimeRoot;
 
     public BuiltInPresetCatalog(string runtimeRoot)
@@ -303,10 +304,10 @@ public sealed class BuiltInPresetCatalog
             "--lua-init=@lua\\krot-auto.lua"
         };
         var ports = useQuic && useVoice
-            ? "443,19294-19344,50000-50099"
+            ? $"443,{DiscordVoicePorts}"
             : useQuic
                 ? "443"
-                : "19294-19344,50000-50099";
+                : DiscordVoicePorts;
         result.Add($"--wf-udp-out={ports}");
         result.Add($"--wf-udp-in={ports}");
 
@@ -375,6 +376,7 @@ public sealed class BuiltInPresetCatalog
             "--lua-desync=krot_circular:key=youtube_quic:channel=youtube_quic"
             + $":ids={string.Join(",", ordered.Select(item => item.Id))}"
             + ":fails=1:time=300:udp_out=4:udp_in=1"
+            + ":success_detector=krot_video_success:failure_detector=krot_video_failure"
         };
         var strategyNumber = 1;
         foreach (var strategy in ordered)

@@ -79,7 +79,9 @@ public sealed class BuiltInPresetCatalogTests
         Assert.Contains(
             plan.VoiceArguments,
             argument => argument.StartsWith("--lua-desync=krot_circular:key=youtube_quic")
-                        && argument.Contains(":ids=quic-01-google-r6,"));
+                        && argument.Contains(":ids=quic-01-google-r6,")
+                        && argument.Contains(":success_detector=krot_video_success:")
+                        && argument.EndsWith(":failure_detector=krot_video_failure"));
         Assert.Equal(
             8,
             plan.VoiceArguments.Count(argument =>
@@ -106,12 +108,8 @@ public sealed class BuiltInPresetCatalogTests
         Assert.Contains(plan.VoiceArguments, x => x.Contains("discord_media"));
         Assert.Contains(plan.VoiceArguments, x => x.Contains("discord_media_in"));
         Assert.Contains(plan.VoiceArguments, x => x.Contains("stun"));
-        Assert.Contains(
-            plan.VoiceArguments,
-            argument => argument.StartsWith("--wf-udp-out=19294-19344"));
-        Assert.Contains(
-            plan.VoiceArguments,
-            argument => argument.StartsWith("--wf-udp-in=19294-19344"));
+        Assert.Contains("--wf-udp-out=19294-19344,50000-50100", plan.VoiceArguments);
+        Assert.Contains("--wf-udp-in=19294-19344,50000-50100", plan.VoiceArguments);
         Assert.Contains(
             plan.VoiceArguments,
             argument => argument.StartsWith("--lua-desync=krot_circular:key=discord_voice")
@@ -120,7 +118,9 @@ public sealed class BuiltInPresetCatalogTests
                         && argument.EndsWith(":udp_in=0"));
         Assert.Contains("--filter-l7=discord,stun", plan.VoiceArguments);
         Assert.Contains("--in-range=a", plan.VoiceArguments);
-        Assert.DoesNotContain("--filter-udp=19294-19344,50000-50099", plan.VoiceArguments);
+        Assert.DoesNotContain(
+            plan.VoiceArguments,
+            argument => argument.StartsWith("--filter-udp="));
         for (var strategy = 1; strategy <= 12; strategy++)
         {
             Assert.Contains(

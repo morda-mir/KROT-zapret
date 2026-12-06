@@ -5,7 +5,7 @@ TG WS Proxy
 -----------
 Официальный проект: https://github.com/Flowseal/tg-ws-proxy
 Автор: Flowseal
-Версия: v1.10.4 (commit 70b982da2ca75637b61f281170e4ed57df763db8)
+Версия: v1.12.0 (commit 3fc8b9ee984fc36f52d59b2323735dc8d681864d)
 Лицензия: MIT
 
 KROT включает консольную x64-сборку proxy-движка без отдельного интерфейса
@@ -26,8 +26,7 @@ Zapret 2: https://github.com/bol-van/zapret2
 Лицензия: MIT
 
 В репозитории находятся неизменённые x64-компоненты официальных выпусков:
-- zapret2 v1.0.3;
-- zapret2 v1.0.2;
+- zapret2 v1.0.8;
 - zapret v72.13.
 
 Текст лицензии: licenses/Zapret-MIT.txt

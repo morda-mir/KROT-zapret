@@ -84,6 +84,32 @@ public sealed class AtomicJsonSettingsStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task Load_PreservesCompatiblePreferencesWhenOlderFieldsCannotBeRead()
+    {
+        var path = Path.Combine(_directory, "settings.json");
+        Directory.CreateDirectory(_directory);
+        const string validSecret = "11223344556677889900112233445566";
+        File.WriteAllText(path, """
+            {"SchemaVersion":3,"Language":"en","AutoStart":true,"RestoreEnabledState":true,
+             "DetailedLogs":{"oldFormat":true},"TelegramProxyConfigured":true,
+             "TelegramProxySecret":"11223344556677889900112233445566",
+             "Services":[{"Id":1,"IsEnabled":true},{"Id":"missing-service","IsEnabled":true},null]}
+            """);
+
+        var loaded = await new AtomicJsonSettingsStore(path).LoadAsync(CancellationToken.None);
+
+        Assert.Equal(KrotSettings.CurrentSchemaVersion, loaded.SchemaVersion);
+        Assert.Equal("en", loaded.Language);
+        Assert.True(loaded.AutoStart);
+        Assert.True(loaded.RestoreEnabledState);
+        Assert.False(loaded.DetailedLogs);
+        Assert.Equal(validSecret, loaded.TelegramProxySecret);
+        Assert.True(loaded.TelegramProxyConfigured);
+        Assert.Equal(ServiceId.YouTube, Assert.Single(loaded.Services, service => service.IsEnabled).Id);
+        Assert.DoesNotContain("missing-service", File.ReadAllText(path));
+    }
+
+    [Fact]
     public async Task Load_ReturnsDefaultsWhenMainAndBackupAreInvalid()
     {
         var path = Path.Combine(_directory, "settings.json");

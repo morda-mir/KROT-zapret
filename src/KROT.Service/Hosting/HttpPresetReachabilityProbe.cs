@@ -27,11 +27,12 @@ public sealed class HttpPresetReachabilityProbe : IPresetReachabilityProbe
             },
             [ServiceId.YouTube] = new[]
             {
-                Required("site", "https://www.youtube.com/generate_204"),
-                Required("api", "https://youtubei.googleapis.com/generate_204"),
+                Required("site", "https://www.youtube.com/generate_204", 204),
+                Required("api", "https://youtubei.googleapis.com/generate_204", 204),
                 Required(
                     "video",
-                    "https://redirector.googlevideo.com/report_mapping"),
+                    "https://redirector.googlevideo.com/report_mapping",
+                    200),
                 Optional("images", "https://i.ytimg.com/generate_204")
             }
         };
@@ -55,7 +56,7 @@ public sealed class HttpPresetReachabilityProbe : IPresetReachabilityProbe
         timeout.CancelAfter(Timeout);
         using var handler = new HttpClientHandler
         {
-            AllowAutoRedirect = true,
+            AllowAutoRedirect = false,
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
             UseCookies = false,
             UseProxy = false
@@ -188,19 +189,20 @@ public sealed class HttpPresetReachabilityProbe : IPresetReachabilityProbe
             _ => $"web-{status.ToString().ToLowerInvariant()}"
         };
 
-    private static EndpointDefinition Required(string role, string uri) =>
-        new(role, new Uri(uri), required: true);
+    private static EndpointDefinition Required(string role, string uri, int? expectedStatus = null) =>
+        new(role, new Uri(uri), required: true, expectedStatus);
 
     private static EndpointDefinition Optional(string role, string uri) =>
         new(role, new Uri(uri), required: false);
 
     internal sealed class EndpointDefinition
     {
-        public EndpointDefinition(string role, Uri uri, bool required)
+        public EndpointDefinition(string role, Uri uri, bool required, int? expectedStatus = null)
         {
             Role = role;
             Uri = uri;
             Required = required;
+            ExpectedStatus = expectedStatus;
         }
 
         public string Role { get; }
@@ -208,6 +210,7 @@ public sealed class HttpPresetReachabilityProbe : IPresetReachabilityProbe
         public Uri Uri { get; }
 
         public bool Required { get; }
+        public int? ExpectedStatus { get; }
     }
 
     internal sealed class EndpointProbeResult
@@ -247,7 +250,9 @@ public sealed class HttpPresetReachabilityProbe : IPresetReachabilityProbe
                 endpoint.Role,
                 endpoint.Uri.Host,
                 endpoint.Required,
-                reachable: statusCode < 500,
+                reachable: endpoint.ExpectedStatus.HasValue
+                    ? statusCode == endpoint.ExpectedStatus.Value
+                    : statusCode < 500,
                 statusCode,
                 $"http-{statusCode}");
 

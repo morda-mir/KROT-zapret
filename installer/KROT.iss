@@ -1,6 +1,6 @@
 #define MyAppName "KROT zapret"
 #ifndef MyAppVersion
-  #define MyAppVersion "2.0"
+  #define MyAppVersion "2.1"
 #endif
 #ifndef MyOutputDir
   #define MyOutputDir "Output"
@@ -55,6 +55,8 @@ Source: "..\THIRD_PARTY_NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Type: filesandordirs; Name: "{app}\tools"
 Type: filesandordirs; Name: "{app}\service\runtime\zapret2-v1.0.2"
 Type: filesandordirs; Name: "{app}\service\runtime\zapret2-v1.0.3"
+Type: filesandordirs; Name: "{app}\service\runtime\zapret2-v1.0.5.2"
+Type: filesandordirs; Name: "{app}\service\runtime\telegram\tg-ws-proxy-v1.10.4"
 
 [Icons]
 Name: "{group}\KROT zapret"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
@@ -62,7 +64,8 @@ Name: "{group}\Удалить KROT zapret"; Filename: "{uninstallexe}"; IconFile
 Name: "{autodesktop}\KROT zapret"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "Запустить KROT zapret"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\{#MyAppExeName}"; Description: "Запустить KROT zapret"; Flags: nowait postinstall skipifsilent runasoriginaluser; Check: IsManualInstall
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--after-update"; WorkingDir: "{app}"; Flags: nowait runasoriginaluser; Check: IsKrotAutoUpdate
 
 [UninstallRun]
 Filename: "{app}\service\KROT.Service.exe"; Parameters: "--uninstall-service"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveKrotService"
@@ -70,6 +73,46 @@ Filename: "{app}\service\KROT.Service.exe"; Parameters: "--uninstall-service"; F
 [Code]
 const
   NetFramework48Release = 528040;
+  SynchronizeProcess = $00100000;
+
+function OpenProcess(Access: Cardinal; Inherit: Boolean; ProcessId: Cardinal): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(Handle: THandle; Milliseconds: Cardinal): Cardinal;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function OldKrotProcessId(): Integer;
+begin
+  Result := StrToIntDef(ExpandConstant('{param:KROTUPDATEPID|0}'), 0);
+end;
+
+function IsKrotAutoUpdate(): Boolean;
+begin
+  Result := OldKrotProcessId() > 0;
+end;
+
+function IsManualInstall(): Boolean;
+begin
+  Result := not IsKrotAutoUpdate();
+end;
+
+function WaitForOldKrot(): Boolean;
+var
+  ProcessHandle: THandle;
+begin
+  ProcessHandle := OpenProcess(SynchronizeProcess, False, OldKrotProcessId());
+  if ProcessHandle = 0 then
+    Result := not CheckForMutexes('Local\KROT-zapret-GUI-v1')
+  else
+  begin
+    try
+      Result := WaitForSingleObject(ProcessHandle, 45000) = 0;
+    finally
+      CloseHandle(ProcessHandle);
+    end;
+  end;
+end;
 
 function InitializeSetup(): Boolean;
 var
@@ -86,7 +129,13 @@ begin
       'Для KROT zapret требуется Microsoft .NET Framework 4.8.' + #13#10 +
       'Установите его с официального сайта Microsoft и повторите установку.',
       mbError,
-      MB_OK);
+      MB_OK)
+  else if IsKrotAutoUpdate() then
+  begin
+    Result := WaitForOldKrot();
+    if not Result then
+      MsgBox('KROT не завершился. Закройте приложение и повторите обновление.', mbError, MB_OK);
+  end;
 end;
 
 function HasCommandLineParameter(const Parameter: String): Boolean;

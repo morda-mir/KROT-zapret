@@ -5,7 +5,8 @@
         xmlns:vm="clr-namespace:KROT.App.ViewModels"
         Title="{Binding Title}"
         Width="400"
-        Height="380"
+        SizeToContent="Height"
+        MaxHeight="{Binding Height, Source={x:Static SystemParameters.WorkArea}}"
         ResizeMode="NoResize"
         WindowStyle="None"
         Background="Transparent"
@@ -46,327 +47,312 @@
         </StackPanel>
       </Grid>
 
-      <Grid Grid.Row="1" Margin="18,2,18,12">
-        <Grid.RowDefinitions>
-          <RowDefinition Height="70" />
-          <RowDefinition Height="Auto" />
-          <RowDefinition Height="56" />
-        </Grid.RowDefinitions>
+      <ScrollViewer Grid.Row="1"
+                    VerticalScrollBarVisibility="Auto"
+                    HorizontalScrollBarVisibility="Disabled">
+        <Grid Margin="18,2,18,12">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="70" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="56" />
+            <RowDefinition Height="Auto" />
+          </Grid.RowDefinitions>
 
-        <Grid Grid.Row="0">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto" />
-            <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="Auto" />
-          </Grid.ColumnDefinitions>
-          <controls:KrotMascot Width="104"
-                               Height="68"
-                               IsSearching="{Binding HasBusyChannels}"
-                               HorizontalAlignment="Left"
-                               VerticalAlignment="Center" />
-
-          <Grid Grid.Column="1"
-                Margin="-2,0,8,0"
-                HorizontalAlignment="Left"
-                VerticalAlignment="Center"
-                Visibility="{Binding ExternalTunnelDetected, Converter={StaticResource BoolToVisibility}}">
+          <Grid Grid.Row="0">
             <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="8" />
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
               <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <Path Data="M 8,0 L 0,6 L 8,12 Z"
-                  Fill="#F6D77A"
-                  HorizontalAlignment="Right"
-                  VerticalAlignment="Center" />
-            <Border Grid.Column="1"
-                    MaxWidth="108"
-                    MinHeight="36"
-                    Padding="9,5"
-                    CornerRadius="10"
-                    Background="#F6D77A"
-                    BorderBrush="#D9B958"
-                    BorderThickness="1">
-              <TextBlock Text="{Binding VpnWarningText}"
-                         Foreground="#252A2E"
-                         FontSize="11"
-                         FontWeight="SemiBold"
-                         TextAlignment="Center"
-                         TextWrapping="Wrap"
+            <controls:KrotMascot Width="104"
+                                 Height="68"
+                                 IsSearching="{Binding HasBusyChannels}"
+                                 HorizontalAlignment="Left"
+                                 VerticalAlignment="Center" />
+
+            <Grid Grid.Column="1"
+                  Margin="-2,0,8,0"
+                  HorizontalAlignment="Left"
+                  VerticalAlignment="Center"
+                  Visibility="{Binding ExternalTunnelDetected, Converter={StaticResource BoolToVisibility}}">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="8" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+              <Path Data="M 8,0 L 0,6 L 8,12 Z"
+                    Fill="#F6D77A"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Center" />
+              <Border Grid.Column="1"
+                      MaxWidth="108"
+                      MinHeight="36"
+                      Padding="9,5"
+                      CornerRadius="10"
+                      Background="#F6D77A"
+                      BorderBrush="#D9B958"
+                      BorderThickness="1">
+                <TextBlock Text="{Binding VpnWarningText}"
+                           Foreground="#252A2E"
+                           FontSize="11"
+                           FontWeight="SemiBold"
+                           TextAlignment="Center"
+                           TextWrapping="Wrap"
+                           VerticalAlignment="Center" />
+              </Border>
+            </Grid>
+
+            <StackPanel Grid.Column="2"
+                        Orientation="Horizontal"
+                        VerticalAlignment="Center"
+                        HorizontalAlignment="Right"
+                        Margin="0,0,12,0">
+              <TextBlock Text="{Binding AutoStartText}"
+                         Foreground="{StaticResource MutedTextBrush}"
+                         FontSize="12"
                          VerticalAlignment="Center" />
-            </Border>
+              <CheckBox Style="{StaticResource ServiceCheckBox}"
+                        IsChecked="{Binding AutoStart}"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Center"
+                        Margin="10,0,0,0"
+                        AutomationProperties.Name="{Binding AutoStartText}" />
+            </StackPanel>
           </Grid>
 
-          <StackPanel Grid.Column="2"
-                      Orientation="Horizontal"
-                      VerticalAlignment="Center"
-                      HorizontalAlignment="Right"
-                      Margin="0,0,12,0">
-            <TextBlock Text="{Binding AutoStartText}"
-                       Foreground="{StaticResource MutedTextBrush}"
-                       FontSize="12"
-                       VerticalAlignment="Center" />
-            <CheckBox Style="{StaticResource ServiceCheckBox}"
-                      IsChecked="{Binding AutoStart}"
-                      HorizontalAlignment="Right"
-                      VerticalAlignment="Center"
-                      Margin="10,0,0,0"
-                      AutomationProperties.Name="{Binding AutoStartText}" />
-          </StackPanel>
-        </Grid>
+          <ItemsControl Grid.Row="1" ItemsSource="{Binding Services}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="{x:Type vm:ServiceItemViewModel}">
+                <Border Background="{StaticResource PanelBrush}"
+                        CornerRadius="12"
+                        Height="54"
+                        Margin="0,0,0,6">
+                  <Grid Margin="12,0">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="48" />
+                      <ColumnDefinition Width="*" />
+                      <ColumnDefinition Width="30" />
+                      <ColumnDefinition Width="36" />
+                    </Grid.ColumnDefinitions>
 
-        <ItemsControl Grid.Row="1" ItemsSource="{Binding Services}">
-          <ItemsControl.ItemTemplate>
-            <DataTemplate DataType="{x:Type vm:ServiceItemViewModel}">
-              <Border Background="{StaticResource PanelBrush}"
-                      CornerRadius="12"
-                      Height="54"
-                      Margin="0,0,0,6">
-                <Grid Margin="12,0">
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="48" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="30" />
-                    <ColumnDefinition Width="36" />
-                  </Grid.ColumnDefinitions>
-
-                  <Border Width="38" Height="38" Background="Transparent">
-                    <Grid>
-                      <Image Source="{Binding IconSource}"
-                             Width="32"
-                             Height="32"
-                             Stretch="Uniform"
-                             RenderOptions.BitmapScalingMode="HighQuality">
-                        <Image.Style>
-                          <Style TargetType="Image">
-                            <Setter Property="Visibility" Value="Visible" />
-                            <Style.Triggers>
-                              <DataTrigger Binding="{Binding IconSource}" Value="">
-                                <Setter Property="Visibility" Value="Collapsed" />
-                              </DataTrigger>
-                            </Style.Triggers>
-                          </Style>
-                        </Image.Style>
-                      </Image>
-                      <Viewbox Width="30"
-                               Height="30"
+                    <Border Width="38" Height="38" Background="Transparent">
+                      <Grid>
+                        <Image Source="{Binding IconSource}"
+                               Width="32"
+                               Height="32"
                                Stretch="Uniform"
-                               Visibility="{Binding HasVectorIcon, Converter={StaticResource BoolToVisibility}}">
-                        <Path Width="24"
-                              Height="24"
-                              Data="{Binding IconGeometryData}"
+                               RenderOptions.BitmapScalingMode="HighQuality">
+                          <Image.Style>
+                            <Style TargetType="Image">
+                              <Setter Property="Visibility" Value="Visible" />
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding IconSource}" Value="">
+                                  <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </Image.Style>
+                        </Image>
+                        <Viewbox Width="30"
+                                 Height="30"
+                                 Stretch="Uniform"
+                                 Visibility="{Binding HasVectorIcon, Converter={StaticResource BoolToVisibility}}">
+                          <Path Width="24"
+                                Height="24"
+                                Data="{Binding IconGeometryData}"
+                                Fill="Transparent"
+                                Stroke="{StaticResource TextBrush}"
+                                StrokeThickness="1.8"
+                                StrokeStartLineCap="Round"
+                                StrokeEndLineCap="Round"
+                                StrokeLineJoin="Round"
+                                Stretch="Uniform" />
+                        </Viewbox>
+                        <TextBlock Text="{Binding IconGlyph}"
+                                   Foreground="{StaticResource TextBrush}"
+                                   FontSize="16"
+                                   FontWeight="Bold"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center">
+                          <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                              <Setter Property="Visibility" Value="Collapsed" />
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding IconSource}" Value="">
+                                  <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding HasVectorIcon}" Value="True">
+                                  <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </TextBlock.Style>
+                        </TextBlock>
+                      </Grid>
+                    </Border>
+
+                    <ItemsControl Grid.Column="1" ItemsSource="{Binding Channels}" VerticalAlignment="Center">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                          <StackPanel Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                          <Grid Width="46"
+                                Height="38"
+                                ToolTip="{Binding Tooltip}"
+                                SnapsToDevicePixels="True">
+                            <Ellipse Width="30"
+                                     Height="30"
+                                     RenderTransformOrigin="0.5,0.5">
+                              <Ellipse.RenderTransform>
+                                <ScaleTransform ScaleX="1" ScaleY="1" />
+                              </Ellipse.RenderTransform>
+                              <Ellipse.Style>
+                                <Style TargetType="Ellipse">
+                                  <Setter Property="Fill"
+                                          Value="{Binding State, Converter={StaticResource StateBrush}}" />
+                                  <Setter Property="Opacity" Value="0.16" />
+                                  <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsBusy}" Value="True">
+                                      <Setter Property="Fill"
+                                              Value="{StaticResource WarningBrush}" />
+                                      <DataTrigger.EnterActions>
+                                        <BeginStoryboard x:Name="BusyPulse">
+                                          <Storyboard RepeatBehavior="Forever"
+                                                      AutoReverse="True">
+                                            <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                                                             From="0.12"
+                                                             To="0.48"
+                                                             Duration="0:0:0.65" />
+                                            <DoubleAnimation Storyboard.TargetProperty="RenderTransform.(ScaleTransform.ScaleX)"
+                                                             From="0.86"
+                                                             To="1.08"
+                                                             Duration="0:0:0.65" />
+                                            <DoubleAnimation Storyboard.TargetProperty="RenderTransform.(ScaleTransform.ScaleY)"
+                                                             From="0.86"
+                                                             To="1.08"
+                                                             Duration="0:0:0.65" />
+                                          </Storyboard>
+                                        </BeginStoryboard>
+                                      </DataTrigger.EnterActions>
+                                      <DataTrigger.ExitActions>
+                                        <StopStoryboard BeginStoryboardName="BusyPulse" />
+                                      </DataTrigger.ExitActions>
+                                    </DataTrigger>
+                                  </Style.Triggers>
+                                </Style>
+                              </Ellipse.Style>
+                            </Ellipse>
+                            <Viewbox Width="21"
+                                     Height="21"
+                                     Stretch="Uniform"
+                                     SnapsToDevicePixels="True">
+                              <Path Width="24"
+                                    Height="24"
+                                    Data="{Binding GeometryData}"
+                                    Fill="Transparent"
+                                    Stroke="{Binding State, Converter={StaticResource StateBrush}}"
+                                    StrokeThickness="1.8"
+                                    StrokeStartLineCap="Round"
+                                    StrokeEndLineCap="Round"
+                                    StrokeLineJoin="Round"
+                                    Stretch="Uniform"
+                                    SnapsToDevicePixels="True" />
+                            </Viewbox>
+                          </Grid>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <Button Grid.Column="2"
+                            Width="24"
+                            Height="24"
+                            Padding="4"
+                            Margin="0"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Command="{Binding RefreshCommand}"
+                            ToolTip="{Binding RefreshTooltip}"
+                            AutomationProperties.Name="{Binding RefreshTooltip}"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            FocusVisualStyle="{x:Null}">
+                      <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                          <Setter Property="Visibility" Value="Hidden" />
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding CanRefresh}" Value="True">
+                              <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </Button.Style>
+                      <Viewbox Width="16" Height="16" Stretch="Uniform">
+                        <Path Data="{Binding ActionGeometryData}"
                               Fill="Transparent"
-                              Stroke="{StaticResource TextBrush}"
+                              Stroke="#8B959D"
                               StrokeThickness="1.8"
                               StrokeStartLineCap="Round"
                               StrokeEndLineCap="Round"
-                              StrokeLineJoin="Round"
-                              Stretch="Uniform" />
+                              StrokeLineJoin="Round" />
                       </Viewbox>
-                      <TextBlock Text="{Binding IconGlyph}"
-                                 Foreground="{StaticResource TextBrush}"
-                                 FontSize="16"
-                                 FontWeight="Bold"
-                                 HorizontalAlignment="Center"
-                                 VerticalAlignment="Center">
-                        <TextBlock.Style>
-                          <Style TargetType="TextBlock">
-                            <Setter Property="Visibility" Value="Collapsed" />
-                            <Style.Triggers>
-                              <DataTrigger Binding="{Binding IconSource}" Value="">
-                                <Setter Property="Visibility" Value="Visible" />
-                              </DataTrigger>
-                              <DataTrigger Binding="{Binding HasVectorIcon}" Value="True">
-                                <Setter Property="Visibility" Value="Collapsed" />
-                              </DataTrigger>
-                            </Style.Triggers>
-                          </Style>
-                        </TextBlock.Style>
-                      </TextBlock>
-                    </Grid>
-                  </Border>
+                    </Button>
 
-                  <ItemsControl Grid.Column="1" ItemsSource="{Binding Channels}" VerticalAlignment="Center">
-                    <ItemsControl.ItemsPanel>
-                      <ItemsPanelTemplate>
-                        <StackPanel Orientation="Horizontal" />
-                      </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                      <DataTemplate>
-                        <Grid Width="46"
-                              Height="38"
-                              ToolTip="{Binding Tooltip}"
-                              SnapsToDevicePixels="True">
-                          <Ellipse Width="30"
-                                   Height="30"
-                                   RenderTransformOrigin="0.5,0.5">
-                            <Ellipse.RenderTransform>
-                              <ScaleTransform ScaleX="1" ScaleY="1" />
-                            </Ellipse.RenderTransform>
-                            <Ellipse.Style>
-                              <Style TargetType="Ellipse">
-                                <Setter Property="Fill"
-                                        Value="{Binding State, Converter={StaticResource StateBrush}}" />
-                                <Setter Property="Opacity" Value="0.16" />
-                                <Style.Triggers>
-                                  <DataTrigger Binding="{Binding IsBusy}" Value="True">
-                                    <Setter Property="Fill"
-                                            Value="{StaticResource WarningBrush}" />
-                                    <DataTrigger.EnterActions>
-                                      <BeginStoryboard x:Name="BusyPulse">
-                                        <Storyboard RepeatBehavior="Forever"
-                                                    AutoReverse="True">
-                                          <DoubleAnimation Storyboard.TargetProperty="Opacity"
-                                                           From="0.12"
-                                                           To="0.48"
-                                                           Duration="0:0:0.65" />
-                                          <DoubleAnimation Storyboard.TargetProperty="RenderTransform.(ScaleTransform.ScaleX)"
-                                                           From="0.86"
-                                                           To="1.08"
-                                                           Duration="0:0:0.65" />
-                                          <DoubleAnimation Storyboard.TargetProperty="RenderTransform.(ScaleTransform.ScaleY)"
-                                                           From="0.86"
-                                                           To="1.08"
-                                                           Duration="0:0:0.65" />
-                                        </Storyboard>
-                                      </BeginStoryboard>
-                                    </DataTrigger.EnterActions>
-                                    <DataTrigger.ExitActions>
-                                      <StopStoryboard BeginStoryboardName="BusyPulse" />
-                                    </DataTrigger.ExitActions>
-                                  </DataTrigger>
-                                </Style.Triggers>
-                              </Style>
-                            </Ellipse.Style>
-                          </Ellipse>
-                          <Viewbox Width="21"
-                                   Height="21"
-                                   Stretch="Uniform"
-                                   SnapsToDevicePixels="True">
-                            <Path Width="24"
-                                  Height="24"
-                                  Data="{Binding GeometryData}"
-                                  Fill="Transparent"
-                                  Stroke="{Binding State, Converter={StaticResource StateBrush}}"
-                                  StrokeThickness="1.8"
-                                  StrokeStartLineCap="Round"
-                                  StrokeEndLineCap="Round"
-                                  StrokeLineJoin="Round"
-                                  Stretch="Uniform"
-                                  SnapsToDevicePixels="True" />
-                          </Viewbox>
-                        </Grid>
-                      </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                  </ItemsControl>
+                    <CheckBox Grid.Column="3"
+                              Style="{StaticResource ServiceCheckBox}"
+                              IsChecked="{Binding IsSelected}"
+                              IsEnabled="{Binding CanEdit}"
+                              HorizontalAlignment="Right"
+                              VerticalAlignment="Center"
+                              AutomationProperties.Name="{Binding Id}" />
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
 
-                  <Button Grid.Column="2"
-                          Width="24"
-                          Height="24"
-                          Padding="4"
-                          Margin="0"
-                          Background="Transparent"
-                          BorderThickness="0"
-                          Command="{Binding RefreshCommand}"
-                          ToolTip="{Binding RefreshTooltip}"
-                          AutomationProperties.Name="{Binding RefreshTooltip}"
-                          HorizontalAlignment="Center"
-                          VerticalAlignment="Center"
-                          FocusVisualStyle="{x:Null}">
-                    <Button.Style>
-                      <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                        <Setter Property="Visibility" Value="Hidden" />
-                        <Style.Triggers>
-                          <DataTrigger Binding="{Binding CanRefresh}" Value="True">
-                            <Setter Property="Visibility" Value="Visible" />
-                          </DataTrigger>
-                        </Style.Triggers>
-                      </Style>
-                    </Button.Style>
-                    <Viewbox Width="16" Height="16" Stretch="Uniform">
-                      <Path Data="{Binding ActionGeometryData}"
-                            Fill="Transparent"
-                            Stroke="#8B959D"
-                            StrokeThickness="1.8"
-                            StrokeStartLineCap="Round"
-                            StrokeEndLineCap="Round"
-                            StrokeLineJoin="Round" />
-                    </Viewbox>
-                  </Button>
-
-                  <CheckBox Grid.Column="3"
-                            Style="{StaticResource ServiceCheckBox}"
-                            IsChecked="{Binding IsSelected}"
-                            IsEnabled="{Binding CanEdit}"
-                            HorizontalAlignment="Right"
-                            VerticalAlignment="Center"
-                            AutomationProperties.Name="{Binding Id}" />
-                </Grid>
-              </Border>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
-
-        <Grid Grid.Row="2" VerticalAlignment="Center">
-          <Button Width="176"
-                  Height="42"
-                  HorizontalAlignment="Center"
-                  FontSize="15"
-                  FontWeight="SemiBold"
-                  Background="#285E48"
-                  Content="{Binding PrimaryActionText}"
-                  Command="{Binding ToggleRuntimeCommand}" />
-          <Button Width="38"
-                  Height="38"
-                  Padding="8"
-                  Margin="0,0,18,0"
-                  HorizontalAlignment="Right"
-                  Background="Transparent"
-                  Command="{Binding OpenAvailableUpdateCommand}"
-                  Visibility="{Binding HasAvailableUpdate, Converter={StaticResource BoolToVisibility}}"
-                  ToolTipService.InitialShowDelay="250"
-                  ToolTipService.ShowDuration="30000"
-                  AutomationProperties.Name="{Binding UpdateTooltipTitle}">
-            <Button.ToolTip>
-              <ToolTip MaxWidth="290"
-                       Padding="10"
-                       Background="#242B31"
-                       BorderBrush="#D9A93D"
-                       BorderThickness="1">
-                <StackPanel>
-                  <TextBlock Text="{Binding UpdateTooltipTitle}"
-                             Foreground="{StaticResource WarningBrush}"
-                             FontWeight="SemiBold"
-                             FontSize="13" />
-                  <TextBlock Text="{Binding UpdateTooltipDescription}"
-                             Margin="0,6,0,0"
-                             Foreground="{StaticResource TextBrush}"
-                             TextWrapping="Wrap" />
-                  <TextBlock Text="{Binding UpdateTooltipAction}"
-                             Margin="0,7,0,0"
-                             Foreground="{StaticResource MutedTextBrush}"
-                             FontSize="11"
-                             TextWrapping="Wrap" />
-                </StackPanel>
-              </ToolTip>
-            </Button.ToolTip>
-            <Viewbox Width="22"
-                     Height="22"
-                     Stretch="Uniform">
-              <Path Width="24"
-                    Height="24"
-                    Data="M12,3 L12,15 M7,10 L12,15 L17,10 M5,20 L19,20"
-                    Fill="Transparent"
-                    Stroke="{StaticResource WarningBrush}"
-                    StrokeThickness="2.1"
-                    StrokeStartLineCap="Round"
-                    StrokeEndLineCap="Round"
-                    StrokeLineJoin="Round"
-                    Stretch="Uniform" />
-            </Viewbox>
-          </Button>
+          <Grid Grid.Row="2" VerticalAlignment="Center">
+            <Button Width="176"
+                    Height="42"
+                    HorizontalAlignment="Center"
+                    FontSize="15"
+                    FontWeight="SemiBold"
+                    Background="#285E48"
+                    Content="{Binding PrimaryActionText}"
+                    Command="{Binding ToggleRuntimeCommand}" />
+          </Grid>
+          <Border Grid.Row="3" Margin="0,2,0,0" Padding="10,7"
+                  Background="#242B31" BorderBrush="#41474C" BorderThickness="1" CornerRadius="8"
+                  Visibility="{Binding HasAvailableUpdate, Converter={StaticResource BoolToVisibility}}">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+              <TextBlock Text="{Binding UpdateTitle}" Foreground="{StaticResource WarningBrush}"
+                         FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+                         Margin="0,0,8,0" VerticalAlignment="Center" Background="Transparent"
+                         ToolTipService.InitialShowDelay="350" ToolTipService.ShowDuration="30000">
+                <TextBlock.ToolTip>
+                  <ToolTip MaxWidth="320" Padding="10" Background="#242B31" BorderBrush="#41474C"
+                           DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                    <StackPanel>
+                      <TextBlock Text="{Binding UpdateTooltipVersion}" Foreground="{StaticResource WarningBrush}"
+                                 FontWeight="SemiBold" Margin="0,0,0,4" />
+                      <TextBlock Text="{Binding UpdateTooltipDescription}"
+                                 Foreground="{StaticResource TextBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
+                  </ToolTip>
+                </TextBlock.ToolTip>
+              </TextBlock>
+              <Button Grid.Column="1" Padding="8,4" MinHeight="30" VerticalAlignment="Center"
+                      AutomationProperties.AutomationId="ApplyUpdate"
+                      Content="{Binding UpdateTooltipAction}" Command="{Binding ApplyUpdateCommand}" />
+            </Grid>
+          </Border>
         </Grid>
-      </Grid>
+      </ScrollViewer>
 
       <Grid Grid.RowSpan="2"
             Background="Transparent"

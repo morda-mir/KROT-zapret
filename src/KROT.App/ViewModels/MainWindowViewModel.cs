@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -48,6 +49,9 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     private Task? _updatePollingTask;
     private int _updateChecksStarted;
     private ReleaseUpdateInfo? _availableUpdate;
+    private DownloadedUpdate? _downloadedUpdate;
+    private string? _updateStatusKey;
+    private int? _updatePercent;
     private ServiceSnapshot _lastSnapshot = new();
 
     public MainWindowViewModel(
@@ -85,8 +89,8 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             () => OpenUrl(TelegramProxyRepositoryUrl));
         OpenWinDivertCommand = new RelayCommand(() => OpenUrl(WinDivertOfficialUrl));
         OpenThirdPartyNoticesCommand = new RelayCommand(OpenThirdPartyNotices);
-        OpenAvailableUpdateCommand = new RelayCommand(
-            OpenAvailableUpdate,
+        ApplyUpdateCommand = new AsyncRelayCommand(
+            ApplyUpdateAsync,
             () => AvailableUpdate != null);
 
         _localization.LanguageChanged += OnLanguageChanged;
@@ -99,6 +103,8 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     public event EventHandler? RequestOpenLogs;
 
     public event EventHandler? RequestUpdateNotification;
+
+    public event EventHandler? RequestExitForUpdate;
 
     public ObservableCollection<ServiceItemViewModel> Services { get; }
 
@@ -124,7 +130,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
     public IRelayCommand OpenThirdPartyNoticesCommand { get; }
 
-    public IRelayCommand OpenAvailableUpdateCommand { get; }
+    public IAsyncRelayCommand ApplyUpdateCommand { get; }
 
     public string Title => IsFakeRuntime
         ? _localization.Get("App.Title") + " — DEMO"
@@ -179,26 +185,31 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         get => _availableUpdate;
         private set
         {
+            var releaseChanged = !IsCurrentUpdate(value);
             if (!SetProperty(ref _availableUpdate, value))
             {
                 return;
             }
 
+            if (releaseChanged)
+            {
+                _downloadedUpdate = null;
+                SetUpdateStatus(null);
+            }
+
             OnPropertyChanged(nameof(HasAvailableUpdate));
-            OnPropertyChanged(nameof(UpdateTooltipTitle));
+            OnPropertyChanged(nameof(UpdateTooltipVersion));
             OnPropertyChanged(nameof(UpdateTooltipDescription));
             OnPropertyChanged(nameof(UpdateTooltipAction));
-            OpenAvailableUpdateCommand.NotifyCanExecuteChanged();
+            ApplyUpdateCommand.NotifyCanExecuteChanged();
         }
     }
 
     public bool HasAvailableUpdate => AvailableUpdate != null;
 
-    public string UpdateTooltipTitle => AvailableUpdate == null
+    public string UpdateTooltipVersion => AvailableUpdate == null
         ? string.Empty
-        : string.Format(
-            _localization.Get("Update.Available"),
-            AvailableUpdate.VersionTag);
+        : string.Format(_localization.Get("Update.Version"), AvailableUpdate.VersionTag);
 
     public string UpdateTooltipDescription => AvailableUpdate == null
         ? string.Empty
@@ -206,7 +217,30 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             ? _localization.Get("Update.NoDescription")
             : AvailableUpdate.Description;
 
-    public string UpdateTooltipAction => _localization.Get("Update.OpenRelease");
+    public string UpdateTooltipAction => _localization.Get(
+        CanInstallAvailableUpdate
+            ? _downloadedUpdate == null ? "Update.Download" : "Update.Install"
+            : "Update.OpenRelease");
+
+    public string UpdateTitle
+    {
+        get
+        {
+            if (_updateStatusKey != null)
+            {
+                return _updatePercent.HasValue
+                    ? string.Format(_localization.Get(_updateStatusKey), _updatePercent.Value)
+                    : _localization.Get(_updateStatusKey);
+            }
+
+            return AvailableUpdate == null
+                ? string.Empty
+                : _localization.Get("Update.Available");
+        }
+    }
+
+    private bool CanInstallAvailableUpdate =>
+        AvailableUpdate?.CanInstall == true && InstalledUpdateLauncher.IsInstalledCopy();
 
     public string UpdateNotificationTitle =>
         _localization.Get("Update.Tray.Title");
@@ -348,9 +382,10 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         _updatePollingTask = PollForUpdatesAsync(_lifetime.Token);
     }
 
-    public async Task RestoreRuntimeIfNeededAsync()
+    public async Task RestoreRuntimeIfNeededAsync(bool afterUpdate = false)
     {
-        if (!_settings.AutoStart || !_settings.RestoreEnabledState)
+        if ((!afterUpdate && !_settings.AutoStart) || !_settings.RestoreEnabledState
+            || !Services.Any(service => service.IsSelected))
         {
             return;
         }
@@ -379,8 +414,8 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
     public async Task StopForExitAsync()
     {
-        await SaveSettingsSafeAsync(CancellationToken.None);
         _lifetime.Cancel();
+        await SaveSettingsSafeAsync(CancellationToken.None);
         try
         {
             await _serviceClient.ShutdownAsync(CancellationToken.None);
@@ -404,12 +439,127 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         GC.KeepAlive(_updatePollingTask);
     }
 
-    private void OpenAvailableUpdate()
+    private async Task ApplyUpdateAsync()
     {
-        if (AvailableUpdate != null)
+        var update = AvailableUpdate;
+        if (update == null)
         {
-            OpenUrl(AvailableUpdate.ReleaseUrl);
+            return;
         }
+
+        if (!CanInstallAvailableUpdate)
+        {
+            OpenUrl(update.ReleaseUrl);
+            return;
+        }
+
+        var token = _lifetime.Token;
+        if (_downloadedUpdate is { } download)
+        {
+            await InstallUpdateAsync(update, download, token);
+        }
+        else
+        {
+            await DownloadUpdateAsync(update, token);
+        }
+    }
+
+    private async Task DownloadUpdateAsync(ReleaseUpdateInfo update, CancellationToken token)
+    {
+        var downloading = true;
+        try
+        {
+            SetUpdateStatus("Update.Downloading");
+            var progress = new Progress<int?>(value =>
+            {
+                if (downloading && IsCurrentUpdate(update))
+                {
+                    SetUpdateStatus(value.HasValue ? "Update.DownloadPercent" : "Update.Downloading", value);
+                }
+            });
+            var download = await _releaseUpdateService.DownloadInstallerAsync(update, progress, token);
+            token.ThrowIfCancellationRequested();
+            if (IsCurrentUpdate(update))
+            {
+                _downloadedUpdate = download;
+                SetUpdateStatus(null);
+                OnPropertyChanged(nameof(UpdateTooltipAction));
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            ReportUpdateFailure(update, "download", "Update.DownloadFailed", ex);
+        }
+        finally
+        {
+            downloading = false;
+        }
+    }
+
+    private async Task InstallUpdateAsync(ReleaseUpdateInfo update, DownloadedUpdate download, CancellationToken token)
+    {
+        var launching = false;
+        try
+        {
+            SetUpdateStatus("Update.Installing");
+            await SaveSettingsAsync(token);
+            token.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(download, _downloadedUpdate))
+            {
+                return;
+            }
+
+            launching = true;
+            await Task.Run(() => InstalledUpdateLauncher.Start(download), token);
+            RequestExitForUpdate?.Invoke(this, EventArgs.Empty);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Win32Exception ex) when (launching && ex.NativeErrorCode == 1223)
+        {
+            if (IsCurrentUpdate(update))
+            {
+                SetUpdateStatus("Update.Cancelled");
+            }
+        }
+        catch (Exception ex) when (launching && ex is (FileNotFoundException or DirectoryNotFoundException or InvalidDataException))
+        {
+            if (ReferenceEquals(download, _downloadedUpdate))
+            {
+                _downloadedUpdate = null;
+                OnPropertyChanged(nameof(UpdateTooltipAction));
+            }
+
+            ReportUpdateFailure(update, "install", "Update.DownloadAgain", ex);
+        }
+        catch (Exception ex)
+        {
+            ReportUpdateFailure(update, "install", "Update.Failed", ex);
+        }
+    }
+
+    private bool IsCurrentUpdate(ReleaseUpdateInfo? update) =>
+        string.Equals(update?.VersionTag, AvailableUpdate?.VersionTag, StringComparison.OrdinalIgnoreCase)
+        && update?.CanInstall == AvailableUpdate?.CanInstall;
+
+    private void ReportUpdateFailure(ReleaseUpdateInfo update, string operation, string statusKey, Exception error)
+    {
+        _log.Error($"update.{operation}.failed", $"Failed to {operation} update {update.VersionTag}.", error);
+        if (IsCurrentUpdate(update))
+        {
+            SetUpdateStatus(statusKey);
+        }
+    }
+
+    private void SetUpdateStatus(string? key, int? percent = null)
+    {
+        _updateStatusKey = key;
+        _updatePercent = percent;
+        OnPropertyChanged(nameof(UpdateTitle));
     }
 
     private async Task PollForUpdatesAsync(CancellationToken cancellationToken)
@@ -778,22 +928,9 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
     private async Task SaveSettingsSafeAsync(CancellationToken cancellationToken)
     {
-        var snapshot = CloneSettings(_settings);
-        var revision = Interlocked.Increment(ref _settingsRevision);
         try
         {
-            await _settingsSaveGate.WaitAsync(cancellationToken);
-            try
-            {
-                if (revision == Volatile.Read(ref _settingsRevision))
-                {
-                    await _settingsStore.SaveAsync(snapshot, cancellationToken);
-                }
-            }
-            finally
-            {
-                _settingsSaveGate.Release();
-            }
+            await SaveSettingsAsync(cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -802,6 +939,24 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         catch (Exception ex)
         {
             _log.Error("settings.save.failed", "Failed to save settings.", ex);
+        }
+    }
+
+    private async Task SaveSettingsAsync(CancellationToken cancellationToken)
+    {
+        var snapshot = CloneSettings(_settings);
+        var revision = Interlocked.Increment(ref _settingsRevision);
+        await _settingsSaveGate.WaitAsync(cancellationToken);
+        try
+        {
+            if (revision == Volatile.Read(ref _settingsRevision))
+            {
+                await _settingsStore.SaveAsync(snapshot, cancellationToken);
+            }
+        }
+        finally
+        {
+            _settingsSaveGate.Release();
         }
     }
 
@@ -872,7 +1027,8 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(TrayOpenText));
         OnPropertyChanged(nameof(TrayExitText));
         OnPropertyChanged(nameof(TrayToggleText));
-        OnPropertyChanged(nameof(UpdateTooltipTitle));
+        OnPropertyChanged(nameof(UpdateTitle));
+        OnPropertyChanged(nameof(UpdateTooltipVersion));
         OnPropertyChanged(nameof(UpdateTooltipDescription));
         OnPropertyChanged(nameof(UpdateTooltipAction));
         OnPropertyChanged(nameof(UpdateNotificationTitle));
@@ -881,6 +1037,18 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
     private void RefreshChannelTooltip(ChannelIndicatorViewModel channel)
     {
+        if (channel.Id == "video")
+        {
+            channel.Tooltip = _localization.Get(channel.State switch
+            {
+                ChannelState.WorkingPreset => "Channel.YouTube.Video.Confirmed",
+                ChannelState.WaitingForActivity => "Channel.YouTube.Video.Waiting",
+                ChannelState.Failed => "Channel.YouTube.Video.Failed",
+                _ => channel.TooltipKey
+            });
+            return;
+        }
+
         if (channel.State == ChannelState.Failed)
         {
             channel.Tooltip = _localization.Get("Channel.Error.Logs");

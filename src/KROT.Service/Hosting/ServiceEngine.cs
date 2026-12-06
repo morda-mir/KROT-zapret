@@ -21,12 +21,14 @@ public sealed class ServiceEngine
     private static readonly TimeSpan RepairConfirmationDelay = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan ExternalTunnelCheckInterval =
         TimeSpan.FromSeconds(3);
-    private static readonly TimeSpan TcpCheckIndicatorDuration =
-        TimeSpan.FromSeconds(4);
     private static readonly TimeSpan DefaultUdpConfirmationTimeout =
         TimeSpan.FromSeconds(15);
     private static readonly TimeSpan RecentUdpConfirmationGrace =
         TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan RecentVideoConfirmationGrace =
+        TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan VideoConfirmationLifetime =
+        TimeSpan.FromSeconds(60);
     private readonly IZapretProcessManager _processManager;
     private readonly BuiltInPresetCatalog _presetCatalog;
     private readonly AdaptivePresetSearchEngine _presetSearch;
@@ -37,6 +39,9 @@ public sealed class ServiceEngine
     private readonly bool _isFakeRuntime;
     private readonly TimeSpan _udpConfirmationTimeout;
     private readonly TimeSpan _recentUdpConfirmationGrace;
+    private readonly TimeSpan _recentVideoConfirmationGrace;
+    private readonly TimeSpan _healthCheckInterval;
+    private readonly TimeSpan _repairConfirmationDelay;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly SemaphoreSlim _tcpProbeGate = new(1, 1);
     private readonly SemaphoreSlim _healthSignal = new(0, 1);
@@ -52,7 +57,6 @@ public sealed class ServiceEngine
     private string? _activeNetworkFingerprint;
     private PresetSelection? _activeSelection;
     private readonly Dictionary<ServiceId, bool?> _tcpReachability = new();
-    private readonly Dictionary<ServiceId, DateTime> _tcpCheckingUntilUtc = new();
     private readonly HashSet<ServiceId> _refreshingTcpServices = new();
     private readonly HashSet<string> _confirmedUdpChannels =
         new(StringComparer.Ordinal);
@@ -78,7 +82,9 @@ public sealed class ServiceEngine
         bool isFakeRuntime,
         TimeSpan? udpConfirmationTimeout = null,
         TimeSpan? recentUdpConfirmationGrace = null,
-        ITelegramProxyManager? telegramProxyManager = null)
+        ITelegramProxyManager? telegramProxyManager = null,
+        TimeSpan? healthCheckInterval = null,
+        TimeSpan? repairConfirmationDelay = null)
     {
         _processManager = processManager;
         _presetCatalog = presetCatalog;
@@ -92,6 +98,10 @@ public sealed class ServiceEngine
             udpConfirmationTimeout ?? DefaultUdpConfirmationTimeout;
         _recentUdpConfirmationGrace =
             recentUdpConfirmationGrace ?? RecentUdpConfirmationGrace;
+        _recentVideoConfirmationGrace =
+            recentUdpConfirmationGrace ?? RecentVideoConfirmationGrace;
+        _healthCheckInterval = healthCheckInterval ?? HealthCheckInterval;
+        _repairConfirmationDelay = repairConfirmationDelay ?? RepairConfirmationDelay;
         if (_udpConfirmationTimeout <= TimeSpan.Zero)
         {
             throw new ArgumentOutOfRangeException(
@@ -386,7 +396,7 @@ public sealed class ServiceEngine
             gateHeld = true;
             KrotStartOptions options;
             PresetSelection selection;
-            bool refreshVoice;
+            string? udpChannel;
             lock (_sessionSync)
             {
                 if (_activeOptions == null
@@ -401,13 +411,12 @@ public sealed class ServiceEngine
 
                 options = CloneOptions(_activeOptions)!;
                 selection = _activeSelection.Clone();
-                refreshVoice =
-                    serviceId == ServiceId.Discord
-                    && !options.SkipVoice
-                    && !string.Equals(
-                        selection.DiscordVoice,
-                        PresetSelection.Direct,
-                        StringComparison.Ordinal);
+                udpChannel = serviceId switch
+                {
+                    ServiceId.Discord when UdpChannelEnabled("discord_voice") => "discord_voice",
+                    ServiceId.YouTube when UdpChannelEnabled("youtube_quic") => "youtube_quic",
+                    _ => null
+                };
                 _refreshingTcpServices.Add(serviceId);
             }
 
@@ -456,19 +465,15 @@ public sealed class ServiceEngine
             lock (_sessionSync)
             {
                 _activeSelection = outcome.Selection.Clone();
-                _activeNetworkFingerprint = network.FingerprintSha256;
+                SetNetworkFingerprint(network.FingerprintSha256);
                 _tcpReachability[serviceId] = outcome.AllTcpReachable;
-                if (refreshVoice)
+                if (udpChannel != null)
                 {
-                    _confirmedUdpChannels.Remove("discord_voice");
-                    _failedUdpChannels.Remove("discord_voice");
-                    _activeUdpChannels.Remove("discord_voice");
-                    _udpAttemptGenerations.Remove("discord_voice");
-                    _lastUdpConfirmationUtc.Remove("discord_voice");
+                    ResetUdpChannel(udpChannel);
                 }
             }
 
-            if (refreshVoice && outcome.Plan.HasVoice)
+            if (udpChannel != null && outcome.Plan.HasVoice)
             {
                 await _processManager
                     .RestartVoiceAsync(
@@ -557,48 +562,55 @@ public sealed class ServiceEngine
         if (UdpWinnerMarkerParser.TryParse(eventArgs.Line, out var winnerMarker))
         {
             _ = RememberUdpWinnerAsync(winnerMarker);
+            return;
+        }
+
+        if (eventArgs.Line == "KROT_UDP_TRAFFIC|youtube_quic")
+        {
+            lock (_sessionSync)
+            {
+                if (UdpChannelEnabled("youtube_quic") && !_internetUnavailable)
+                {
+                    ConfirmUdpChannel("youtube_quic");
+                }
+            }
         }
     }
 
     private void RememberUdpActivity(UdpActivityMarker marker)
     {
-        if (!string.Equals(
-                marker.Channel,
-                "discord_voice",
-                StringComparison.Ordinal))
-        {
-            return;
-        }
-
         long generation;
         var now = DateTime.UtcNow;
         lock (_sessionSync)
         {
-            if (_activeOptions == null
-                || !_activeOptions.Services.Contains(ServiceId.Discord)
-                || _activeOptions.SkipVoice)
+            if (!UdpChannelEnabled(marker.Channel) || _internetUnavailable)
             {
                 return;
             }
 
-            // Discord opens several UDP flows for one voice session. A
-            // parallel unanswered probe must not overwrite a result that was
-            // just confirmed by another flow from the same session.
-            if (_lastUdpConfirmationUtc.TryGetValue(
+            // Discord can open several UDP probes for one call.
+            if (marker.Channel == "discord_voice"
+                && _lastUdpConfirmationUtc.TryGetValue(
                     marker.Channel,
                     out var confirmedUtc)
                 && now - confirmedUtc < _recentUdpConfirmationGrace)
             {
                 _log.Detail(
                     "preset.udp.activity.ignored",
-                    "Ignored a parallel Discord UDP probe after a recent voice confirmation.");
+                    $"Ignored a parallel {marker.Channel} flow after a recent confirmation.");
                 return;
             }
 
-            // Every activity marker represents a new tracked UDP flow. A result
-            // from an earlier Discord call must not keep the new flow green.
-            _confirmedUdpChannels.Remove(marker.Channel);
-            _activeUdpChannels.Add(marker.Channel);
+            if (!_activeUdpChannels.Add(marker.Channel))
+            {
+                return;
+            }
+
+            if (marker.Channel == "discord_voice")
+            {
+                _confirmedUdpChannels.Remove(marker.Channel);
+            }
+
             _failedUdpChannels.Remove(marker.Channel);
             generation = ++_nextUdpAttemptGeneration;
             _udpAttemptGenerations[marker.Channel] = generation;
@@ -606,7 +618,7 @@ public sealed class ServiceEngine
 
         _log.Detail(
             "preset.udp.activity",
-            "Discord voice traffic detected; checking adaptive strategies.");
+            $"{marker.Channel} traffic detected; checking adaptive strategies.");
         _ = MarkUdpFailureAfterTimeoutAsync(marker.Channel, generation);
     }
 
@@ -618,8 +630,7 @@ public sealed class ServiceEngine
 
         lock (_sessionSync)
         {
-            if (_activeOptions == null
-                || _confirmedUdpChannels.Contains(channel)
+            if (!UdpChannelEnabled(channel)
                 || !_activeUdpChannels.Contains(channel)
                 || !_udpAttemptGenerations.TryGetValue(
                     channel,
@@ -629,14 +640,13 @@ public sealed class ServiceEngine
                 return;
             }
 
-            _activeUdpChannels.Remove(channel);
+            ResetUdpChannel(channel);
             _failedUdpChannels.Add(channel);
-            _udpAttemptGenerations.Remove(channel);
         }
 
         _log.Info(
             "preset.udp.failed",
-            "Discord voice traffic was detected, but no strategy was confirmed. See detailed logs.");
+            $"{channel} traffic was detected, but no strategy was confirmed. See detailed logs.");
     }
 
     private async Task RememberUdpWinnerAsync(UdpWinnerMarker marker)
@@ -647,18 +657,13 @@ public sealed class ServiceEngine
             PresetSelection? selection;
             lock (_sessionSync)
             {
-                if (_activeOptions == null)
+                if (!UdpChannelEnabled(marker.Channel) || _internetUnavailable)
                 {
                     return;
                 }
 
-                _confirmedUdpChannels.Add(marker.Channel);
-                _lastUdpConfirmationUtc[marker.Channel] = DateTime.UtcNow;
-                _activeUdpChannels.Remove(marker.Channel);
-                _failedUdpChannels.Remove(marker.Channel);
-                _udpAttemptGenerations.Remove(marker.Channel);
-                if (_activeSelection == null
-                    || string.IsNullOrWhiteSpace(_activeNetworkFingerprint))
+                ConfirmUdpChannel(marker.Channel);
+                if (_activeSelection == null)
                 {
                     return;
                 }
@@ -680,6 +685,11 @@ public sealed class ServiceEngine
                     _activeSelection.DiscordVoice = marker.StrategyId;
                 }
 
+                if (string.IsNullOrWhiteSpace(_activeNetworkFingerprint))
+                {
+                    return;
+                }
+
                 fingerprint = _activeNetworkFingerprint;
                 selection = _activeSelection.Clone();
             }
@@ -698,6 +708,32 @@ public sealed class ServiceEngine
                 "Failed to save an adaptive UDP winner.",
                 ex);
         }
+    }
+
+    private bool UdpChannelEnabled(string channel) => channel switch
+    {
+        "discord_voice" => _activeOptions?.SkipVoice == false
+            && _activeOptions.Services.Contains(ServiceId.Discord)
+            && _activeSelection != null && _activeSelection.DiscordVoice != PresetSelection.Direct,
+        "youtube_quic" => _activeOptions?.Services.Contains(ServiceId.YouTube) == true
+            && _activeSelection != null && _activeSelection.YouTubeQuic != PresetSelection.Direct,
+        _ => false
+    };
+
+    private void ConfirmUdpChannel(string channel)
+    {
+        ResetUdpChannel(channel);
+        _confirmedUdpChannels.Add(channel);
+        _lastUdpConfirmationUtc[channel] = DateTime.UtcNow;
+    }
+
+    private void ResetUdpChannel(string channel)
+    {
+        _confirmedUdpChannels.Remove(channel);
+        _failedUdpChannels.Remove(channel);
+        _activeUdpChannels.Remove(channel);
+        _udpAttemptGenerations.Remove(channel);
+        _lastUdpConfirmationUtc.Remove(channel);
     }
 
     private async Task StartHealthMonitorAsync()
@@ -774,14 +810,13 @@ public sealed class ServiceEngine
 
     private async Task MonitorHealthAsync(CancellationToken cancellationToken)
     {
-        var failures = new Dictionary<ServiceId, int>();
         var wasOffline = false;
-        try
+        while (!cancellationToken.IsCancellationRequested)
         {
-            while (!cancellationToken.IsCancellationRequested)
+            try
             {
                 var networkChanged = await _healthSignal
-                    .WaitAsync(HealthCheckInterval, cancellationToken)
+                    .WaitAsync(_healthCheckInterval, cancellationToken)
                     .ConfigureAwait(false);
                 if (networkChanged)
                 {
@@ -811,7 +846,6 @@ public sealed class ServiceEngine
                     .ConfigureAwait(false);
                 if (!internetAvailable)
                 {
-                    failures.Clear();
                     wasOffline = true;
                     SetInternetUnavailable(true);
                     continue;
@@ -845,7 +879,6 @@ public sealed class ServiceEngine
                         serviceId is ServiceId.Discord or ServiceId.YouTube)
                     .Distinct()
                     .ToArray();
-                BeginTcpReachabilityCheck(services);
                 IReadOnlyDictionary<ServiceId, bool> results;
                 await _tcpProbeGate
                     .WaitAsync(cancellationToken)
@@ -860,18 +893,7 @@ public sealed class ServiceEngine
                 {
                     _tcpProbeGate.Release();
                 }
-                foreach (var result in results)
-                {
-                    failures[result.Key] = result.Value
-                        ? 0
-                        : failures.TryGetValue(result.Key, out var count)
-                            ? count + 1
-                            : 1;
-                }
-
-                // A single endpoint timeout is common on otherwise healthy
-                // connections. Keep the last confirmed working state until a
-                // second failure and the dedicated confirmation probe agree.
+                // Keep the last working state through an isolated timeout.
                 ApplyUnconfirmedTcpReachability(results);
 
                 var fingerprintChanged = !string.Equals(
@@ -887,8 +909,7 @@ public sealed class ServiceEngine
                 }
 
                 var repairCandidates = results
-                    .Where(result =>
-                        !result.Value && failures[result.Key] >= 2)
+                    .Where(result => !result.Value)
                     .Select(result => result.Key)
                     .ToArray();
                 if (repairCandidates.Length > 0)
@@ -897,9 +918,8 @@ public sealed class ServiceEngine
                         "runtime.repair.confirming",
                         $"Confirming failed service channels before restart: {string.Join(",", repairCandidates)}.");
                     await Task
-                        .Delay(RepairConfirmationDelay, cancellationToken)
+                        .Delay(_repairConfirmationDelay, cancellationToken)
                         .ConfigureAwait(false);
-                    BeginTcpReachabilityCheck(repairCandidates);
                     IReadOnlyDictionary<ServiceId, bool> confirmation;
                     await _tcpProbeGate
                         .WaitAsync(cancellationToken)
@@ -920,14 +940,6 @@ public sealed class ServiceEngine
                         .Where(result => !result.Value)
                         .Select(result => result.Key)
                         .ToArray();
-                    foreach (var result in confirmation)
-                    {
-                        if (result.Value)
-                        {
-                            failures[result.Key] = 0;
-                        }
-                    }
-
                     if (confirmedFailures.Length > 0)
                     {
                         await RepairRuntimeAsync(
@@ -936,7 +948,6 @@ public sealed class ServiceEngine
                                 confirmedFailures,
                                 cancellationToken)
                             .ConfigureAwait(false);
-                        failures.Clear();
                     }
                     else
                     {
@@ -958,16 +969,17 @@ public sealed class ServiceEngine
                     _stateMachine.TransitionTo(AppState.Running);
                 }
             }
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex)
-        {
-            _log.Error(
-                "runtime.health.failed",
-                "Background channel health monitoring failed.",
-                ex);
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                _log.Error(
+                    "runtime.health.failed",
+                    "A health check failed. It will be retried on the next cycle.",
+                    ex);
+            }
         }
     }
 
@@ -1025,6 +1037,12 @@ public sealed class ServiceEngine
     {
         lock (_sessionSync)
         {
+            if (unavailable && !_internetUnavailable)
+            {
+                ResetUdpChannel("discord_voice");
+                ResetUdpChannel("youtube_quic");
+            }
+
             _internetUnavailable = unavailable;
         }
     }
@@ -1056,20 +1074,6 @@ public sealed class ServiceEngine
         return changed;
     }
 
-    private void BeginTcpReachabilityCheck(
-        IEnumerable<ServiceId> services)
-    {
-        var visibleUntilUtc =
-            DateTime.UtcNow + TcpCheckIndicatorDuration;
-        lock (_sessionSync)
-        {
-            foreach (var serviceId in services)
-            {
-                _tcpCheckingUntilUtc[serviceId] = visibleUntilUtc;
-            }
-        }
-    }
-
     private void UpdateTcpReachability(
         IReadOnlyDictionary<ServiceId, bool> results)
     {
@@ -1094,7 +1098,7 @@ public sealed class ServiceEngine
                 return;
             }
 
-            _activeNetworkFingerprint = networkFingerprint;
+            SetNetworkFingerprint(networkFingerprint);
             selection = _activeSelection.Clone();
         }
 
@@ -1159,7 +1163,7 @@ public sealed class ServiceEngine
                 lock (_sessionSync)
                 {
                     _activeSelection = outcome.Selection.Clone();
-                    _activeNetworkFingerprint = network.FingerprintSha256;
+                    SetNetworkFingerprint(network.FingerprintSha256);
                     _tcpReachability[serviceId] = outcome.AllTcpReachable;
                     _refreshingTcpServices.Remove(serviceId);
                 }
@@ -1220,7 +1224,6 @@ public sealed class ServiceEngine
             _activeNetworkFingerprint = networkFingerprint;
             _activeSelection = selection?.Clone();
             _tcpReachability.Clear();
-            _tcpCheckingUntilUtc.Clear();
             _refreshingTcpServices.Clear();
             if (tcpReachability != null)
             {
@@ -1240,6 +1243,18 @@ public sealed class ServiceEngine
         }
     }
 
+    private void SetNetworkFingerprint(string networkFingerprint)
+    {
+        if (_activeNetworkFingerprint == networkFingerprint)
+        {
+            return;
+        }
+
+        _activeNetworkFingerprint = networkFingerprint;
+        ResetUdpChannel("discord_voice");
+        ResetUdpChannel("youtube_quic");
+    }
+
     private void ClearActiveSession()
     {
         lock (_sessionSync)
@@ -1248,7 +1263,6 @@ public sealed class ServiceEngine
             _activeNetworkFingerprint = null;
             _activeSelection = null;
             _tcpReachability.Clear();
-            _tcpCheckingUntilUtc.Clear();
             _refreshingTcpServices.Clear();
             _confirmedUdpChannels.Clear();
             _activeUdpChannels.Clear();
@@ -1353,42 +1367,48 @@ public sealed class ServiceEngine
                 return ChannelState.Disabled;
             }
 
-            if (_confirmedUdpChannels.Contains("discord_voice"))
-            {
-                return ChannelState.WorkingPreset;
-            }
-
-            if (_failedUdpChannels.Contains("discord_voice"))
-            {
-                return ChannelState.Failed;
-            }
-
-            return _activeUdpChannels.Contains("discord_voice")
-                ? ChannelState.Testing
-                : ChannelState.WaitingForActivity;
+            return UdpChannelState("discord_voice");
         }
 
-        if (_tcpCheckingUntilUtc.TryGetValue(serviceId, out var checkingUntilUtc))
+        var tcp = TcpChannelState(serviceId);
+        if (serviceId == ServiceId.YouTube && channelId == "video")
         {
-            if (checkingUntilUtc > DateTime.UtcNow)
-            {
-                return ChannelState.Testing;
-            }
-
-            _tcpCheckingUntilUtc.Remove(serviceId);
+            return tcp == ChannelState.Failed ? tcp : UdpChannelState("youtube_quic");
         }
 
-        if (serviceId == ServiceId.YouTube
-            && channelId == "video"
-            && _confirmedUdpChannels.Contains("youtube_quic"))
+        return tcp;
+    }
+
+    private bool UdpChannelConfirmed(string channel)
+    {
+        if (channel != "youtube_quic")
         {
-            var tcp = TcpChannelState(ServiceId.YouTube);
-            return tcp == ChannelState.WorkingDirect
-                ? ChannelState.WorkingDirect
-                : ChannelState.WorkingPreset;
+            return _confirmedUdpChannels.Contains(channel);
         }
 
-        return TcpChannelState(serviceId);
+        // QUIC media reports can arrive on another connection during a new probe.
+        var lifetime = _activeUdpChannels.Contains(channel)
+            ? _recentVideoConfirmationGrace
+            : VideoConfirmationLifetime;
+        return _lastUdpConfirmationUtc.TryGetValue(channel, out var confirmedUtc)
+            && DateTime.UtcNow - confirmedUtc < lifetime;
+    }
+
+    private ChannelState UdpChannelState(string channel)
+    {
+        if (UdpChannelConfirmed(channel))
+        {
+            return ChannelState.WorkingPreset;
+        }
+
+        if (_failedUdpChannels.Contains(channel))
+        {
+            return ChannelState.Failed;
+        }
+
+        return _activeUdpChannels.Contains(channel)
+            ? ChannelState.Testing
+            : ChannelState.WaitingForActivity;
     }
 
     private ChannelState TcpChannelState(ServiceId serviceId)
@@ -1453,15 +1473,19 @@ public sealed class ServiceEngine
 
         if (serviceId == ServiceId.YouTube)
         {
-            return channelId == "video"
-                   && _confirmedUdpChannels.Contains("youtube_quic")
-                ? _activeSelection.YouTubeQuic
-                : _activeSelection.YouTubeTcp;
+            if (channelId == "video")
+            {
+                return UdpChannelConfirmed("youtube_quic")
+                    ? _activeSelection.YouTubeQuic
+                    : string.Empty;
+            }
+
+            return _activeSelection.YouTubeTcp;
         }
 
         if (serviceId == ServiceId.Telegram)
         {
-            return "tg-ws-proxy:v1.10.4";
+            return "tg-ws-proxy:v1.12.0";
         }
 
         return string.Empty;

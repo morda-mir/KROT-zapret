@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -141,12 +142,175 @@ public sealed class ServiceEngineTests
                 [ServiceId.YouTube] = false
             });
 
-        Assert.All(
-            engine.Snapshot.Channels.Where(item =>
-                item.ServiceId == ServiceId.YouTube),
-            item => Assert.Equal(ChannelState.WorkingPreset, item.State));
+        Assert.Equal(ChannelState.WorkingPreset, Channel(engine, ServiceId.YouTube, "site").State);
+        Assert.Equal(ChannelState.WaitingForActivity, Channel(engine, ServiceId.YouTube, "video").State);
 
         await engine.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task HealthMonitor_BackgroundProbeKeepsConfirmedYouTubeIndicators()
+    {
+        var processManager = new OutputProcessManager();
+        var checking = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var complete = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var probeCalls = 0;
+        var probe = new CallbackProbe(_ =>
+        {
+            if (Interlocked.Increment(ref probeCalls) == 1)
+            {
+                return Task.FromResult(true);
+            }
+
+            checking.TrySetResult(true);
+            return complete.Task;
+        });
+        var engine = CreateEngine(
+            processManager,
+            new RecordingLog(),
+            probe: probe,
+            isFakeRuntime: false,
+            healthCheckInterval: TimeSpan.FromMilliseconds(30));
+        var options = new KrotStartOptions();
+        options.Services.Add(ServiceId.YouTube);
+
+        await engine.StartAsync(options, CancellationToken.None);
+        try
+        {
+            processManager.Emit("KROT_UDP_WINNER|youtube_quic|quic-01-google-r6");
+            await WaitUntilAsync(() => checking.Task.IsCompleted, TimeSpan.FromSeconds(5));
+
+            Assert.Equal(ChannelState.WorkingPreset, Channel(engine, ServiceId.YouTube, "site").State);
+            Assert.Equal(ChannelState.WorkingPreset, Channel(engine, ServiceId.YouTube, "video").State);
+        }
+        finally
+        {
+            complete.TrySetResult(true);
+            await engine.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task HealthMonitor_ReplacesOnlyTheFailedServiceProfile()
+    {
+        var processManager = new OutputProcessManager();
+        var log = new RecordingLog();
+        var youtubeCalls = 0;
+        var probe = new CallbackProbe(serviceId =>
+        {
+            if (serviceId != ServiceId.YouTube)
+            {
+                return true;
+            }
+
+            var call = Interlocked.Increment(ref youtubeCalls);
+            if (call == 2)
+            {
+                throw new IOException("Synthetic health probe failure.");
+            }
+
+            return call is 1 or 4 || processManager.MainArguments
+                .SkipWhile(argument => !argument.EndsWith("youtube.txt"))
+                .Contains("--dpi-desync=fake");
+        });
+        var engine = CreateEngine(
+            processManager,
+            log,
+            probe: probe,
+            isFakeRuntime: false,
+            healthCheckInterval: TimeSpan.FromMilliseconds(30),
+            repairConfirmationDelay: TimeSpan.FromMilliseconds(10));
+        var options = Options(detailedLogs: true);
+        options.Services.Add(ServiceId.YouTube);
+
+        await engine.StartAsync(options, CancellationToken.None);
+        try
+        {
+            await WaitUntilAsync(
+                () => Channel(engine, ServiceId.YouTube, "site").StrategyId == "tcp-02-fake-ts"
+                    && log.InfoEvents.Contains("runtime.repair.complete"),
+                TimeSpan.FromSeconds(5));
+
+            Assert.Equal(BuiltInStrategyCatalog.DefaultTcpId, Channel(engine, ServiceId.Discord, "text").StrategyId);
+            Assert.Equal(0, processManager.RestartVoiceCount);
+            Assert.Contains("runtime.health.failed", log.ErrorEvents);
+            Assert.Contains("runtime.repair.skipped", log.InfoEvents);
+        }
+        finally
+        {
+            await engine.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task YouTubeVideo_TracksCurrentVideoTrafficAndClearsItOnRecheck()
+    {
+        var processManager = new OutputProcessManager();
+        var engine = CreateEngine(
+            processManager,
+            new RecordingLog(),
+            udpConfirmationTimeout: TimeSpan.FromMilliseconds(40),
+            recentUdpConfirmationGrace: TimeSpan.Zero,
+            probe: new CallbackProbe(_ => true));
+        var options = new KrotStartOptions();
+        options.Services.Add(ServiceId.YouTube);
+
+        await engine.StartAsync(options, CancellationToken.None);
+        try
+        {
+            Assert.Equal(ChannelState.WaitingForActivity, Channel(engine, ServiceId.YouTube, "video").State);
+            processManager.Emit("KROT_UDP_ACTIVITY|youtube_quic");
+            processManager.Emit("KROT_UDP_WINNER|youtube_quic|quic-01-google-r6");
+            Assert.Equal(ChannelState.WorkingPreset, Channel(engine, ServiceId.YouTube, "video").State);
+
+            processManager.Emit("KROT_UDP_ACTIVITY|youtube_quic");
+            Assert.Equal(ChannelState.Testing, Channel(engine, ServiceId.YouTube, "video").State);
+            await WaitUntilAsync(
+                () => Channel(engine, ServiceId.YouTube, "video").State == ChannelState.Failed,
+                TimeSpan.FromSeconds(2));
+            Assert.Equal(ChannelState.WorkingPreset, Channel(engine, ServiceId.YouTube, "site").State);
+
+            processManager.Emit("KROT_UDP_WINNER|youtube_quic|quic-02-google-r11");
+            processManager.Emit("KROT_UDP_TRAFFIC|youtube_quic");
+            Assert.Equal("quic-02-google-r11", Channel(engine, ServiceId.YouTube, "video").StrategyId);
+            await engine.RefreshServiceAsync(ServiceId.YouTube, CancellationToken.None);
+            Assert.Equal(1, processManager.RestartVoiceCount);
+            Assert.Equal(ChannelState.WaitingForActivity, Channel(engine, ServiceId.YouTube, "video").State);
+        }
+        finally
+        {
+            await engine.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task YouTubeVideo_KeepsRecentTrafficVisibleAndMarksUnansweredFlowFailed()
+    {
+        var processManager = new OutputProcessManager();
+        var engine = CreateEngine(
+            processManager,
+            new RecordingLog(),
+            udpConfirmationTimeout: TimeSpan.FromMilliseconds(150));
+        var options = new KrotStartOptions();
+        options.Services.Add(ServiceId.YouTube);
+
+        await engine.StartAsync(options, CancellationToken.None);
+        try
+        {
+            processManager.Emit("KROT_UDP_WINNER|youtube_quic|quic-01-google-r6");
+            processManager.Emit("KROT_UDP_ACTIVITY|youtube_quic");
+            Assert.Equal(ChannelState.WorkingPreset, Channel(engine, ServiceId.YouTube, "video").State);
+
+            await WaitUntilAsync(
+                () => Channel(engine, ServiceId.YouTube, "video").State == ChannelState.Failed,
+                TimeSpan.FromSeconds(2));
+            processManager.Emit("KROT_UDP_TRAFFIC|youtube_quic");
+            Assert.Equal(ChannelState.WorkingPreset, Channel(engine, ServiceId.YouTube, "video").State);
+        }
+        finally
+        {
+            await engine.StopAsync(CancellationToken.None);
+        }
     }
 
     [Fact]
@@ -205,14 +369,18 @@ public sealed class ServiceEngineTests
         ILogService log,
         TimeSpan? udpConfirmationTimeout = null,
         TimeSpan? recentUdpConfirmationGrace = null,
-        ITelegramProxyManager? telegramProxyManager = null)
+        ITelegramProxyManager? telegramProxyManager = null,
+        IPresetReachabilityProbe? probe = null,
+        bool isFakeRuntime = true,
+        TimeSpan? healthCheckInterval = null,
+        TimeSpan? repairConfirmationDelay = null)
     {
         var runtimeRoot = Path.Combine(Path.GetTempPath(), "KROT-service-tests");
         var catalog = new BuiltInPresetCatalog(runtimeRoot);
         var presetSearch = new AdaptivePresetSearchEngine(
             processManager,
             catalog,
-            new NeverReachableProbe(),
+            probe ?? new CallbackProbe(_ => false),
             new MemoryPresetCache(),
             log);
         return new ServiceEngine(
@@ -222,16 +390,20 @@ public sealed class ServiceEngineTests
             new NetworkEnvironmentInspector(),
             new AlwaysOnlineProbe(),
             log,
-            isFakeRuntime: true,
+            isFakeRuntime: isFakeRuntime,
             udpConfirmationTimeout: udpConfirmationTimeout,
             recentUdpConfirmationGrace: recentUdpConfirmationGrace,
-            telegramProxyManager: telegramProxyManager);
+            telegramProxyManager: telegramProxyManager,
+            healthCheckInterval: healthCheckInterval,
+            repairConfirmationDelay: repairConfirmationDelay);
     }
 
-    private static ChannelState VoiceState(ServiceEngine engine) =>
+    private static ChannelSnapshot Channel(ServiceEngine engine, ServiceId service, string channel) =>
         engine.Snapshot.Channels.Single(item =>
-            item.ServiceId == ServiceId.Discord
-            && item.ChannelId == "voice").State;
+            item.ServiceId == service && item.ChannelId == channel);
+
+    private static ChannelState VoiceState(ServiceEngine engine) =>
+        Channel(engine, ServiceId.Discord, "voice").State;
 
     private static KrotStartOptions Options(bool detailedLogs)
     {
@@ -245,24 +417,24 @@ public sealed class ServiceEngineTests
 
     private sealed class RecordingLog : IConfigurableLogService
     {
-        public List<string> InfoEvents { get; } = new();
+        public ConcurrentQueue<string> InfoEvents { get; } = new();
 
-        public List<string> ErrorEvents { get; } = new();
+        public ConcurrentQueue<string> ErrorEvents { get; } = new();
 
         public bool Detailed { get; set; }
 
-        public void Info(string eventName, string message) => InfoEvents.Add(eventName);
+        public void Info(string eventName, string message) => InfoEvents.Enqueue(eventName);
 
         public void Detail(string eventName, string message)
         {
             if (Detailed)
             {
-                InfoEvents.Add(eventName);
+                InfoEvents.Enqueue(eventName);
             }
         }
 
         public void Error(string eventName, string message, Exception? exception = null) =>
-            ErrorEvents.Add(eventName);
+            ErrorEvents.Enqueue(eventName);
     }
 
     private sealed class AlwaysOnlineProbe : IInternetAvailabilityProbe
@@ -271,12 +443,21 @@ public sealed class ServiceEngineTests
             Task.FromResult(true);
     }
 
-    private sealed class NeverReachableProbe : IPresetReachabilityProbe
+    private sealed class CallbackProbe : IPresetReachabilityProbe
     {
+        private readonly Func<ServiceId, Task<bool>> _check;
+
+        public CallbackProbe(Func<ServiceId, bool> check)
+            : this(serviceId => Task.FromResult(check(serviceId)))
+        {
+        }
+
+        public CallbackProbe(Func<ServiceId, Task<bool>> check) => _check = check;
+
         public Task<bool> CheckAsync(
             ServiceId serviceId,
             CancellationToken cancellationToken) =>
-            Task.FromResult(false);
+            _check(serviceId);
     }
 
     private sealed class MemoryPresetCache : IPresetSelectionCache
@@ -284,7 +465,7 @@ public sealed class ServiceEngineTests
         public Task<PresetSelection?> LoadAsync(
             string networkFingerprint,
             CancellationToken cancellationToken) =>
-            Task.FromResult<PresetSelection?>(null);
+            Task.FromResult<PresetSelection?>(new PresetSelection());
 
         public Task SaveAsync(
             string networkFingerprint,
@@ -395,6 +576,7 @@ public sealed class ServiceEngineTests
         public event EventHandler<RuntimeOutputEvent>? RuntimeOutput;
 
         public int RestartVoiceCount { get; private set; }
+        public IReadOnlyList<string> MainArguments { get; private set; } = Array.Empty<string>();
 
         public IReadOnlyCollection<RuntimeProcessRecord> OwnedProcesses =>
             _owned.AsReadOnly();
@@ -403,6 +585,7 @@ public sealed class ServiceEngineTests
             IReadOnlyList<string> arguments,
             CancellationToken cancellationToken)
         {
+            MainArguments = arguments;
             _owned.Add(Record("main"));
             return Task.CompletedTask;
         }
@@ -417,8 +600,11 @@ public sealed class ServiceEngineTests
 
         public Task RestartMainAsync(
             IReadOnlyList<string> arguments,
-            CancellationToken cancellationToken) =>
-            Task.CompletedTask;
+            CancellationToken cancellationToken)
+        {
+            MainArguments = arguments;
+            return Task.CompletedTask;
+        }
 
         public Task StopMainAsync(CancellationToken cancellationToken) =>
             Task.CompletedTask;

@@ -93,6 +93,8 @@ public partial class App
                     argument,
                     "--autostart",
                     StringComparison.OrdinalIgnoreCase));
+            var afterUpdateLaunch = Array.Exists(e.Args, argument => string.Equals(
+                argument, "--after-update", StringComparison.OrdinalIgnoreCase));
             _viewModel = new MainWindowViewModel(
                 settings,
                 settingsStore,
@@ -108,7 +110,11 @@ public partial class App
             if (autoStartLaunch)
             {
                 window.WindowState = WindowState.Minimized;
-                await _viewModel.RestoreRuntimeIfNeededAsync();
+            }
+
+            if (autoStartLaunch || afterUpdateLaunch)
+            {
+                await _viewModel.RestoreRuntimeIfNeededAsync(afterUpdateLaunch);
             }
         }
         catch (Exception ex)

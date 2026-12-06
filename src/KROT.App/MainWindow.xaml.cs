@@ -26,6 +26,7 @@ public partial class MainWindow
     private readonly ImageSource _windowOffIcon;
     private readonly ImageSource _windowOnIcon;
     private bool _allowClose;
+    private bool _closing;
 
     public MainWindow(MainWindowViewModel viewModel)
     {
@@ -56,6 +57,7 @@ public partial class MainWindow
         _trayIcon.BalloonTipClicked += OnUpdateBalloonTipClicked;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         _viewModel.RequestUpdateNotification += OnRequestUpdateNotification;
+        _viewModel.RequestExitForUpdate += OnRequestExitForUpdate;
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
         UpdateStatusIcons();
@@ -66,6 +68,12 @@ public partial class MainWindow
         if (!_allowClose)
         {
             e.Cancel = true;
+            if (_closing)
+            {
+                return;
+            }
+
+            _closing = true;
             IsEnabled = false;
             await _viewModel.StopForExitAsync();
             _allowClose = true;
@@ -75,6 +83,7 @@ public partial class MainWindow
 
         _viewModel.RequestOpenLogs -= OnRequestOpenLogs;
         _viewModel.RequestUpdateNotification -= OnRequestUpdateNotification;
+        _viewModel.RequestExitForUpdate -= OnRequestExitForUpdate;
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         SourceInitialized -= OnSourceInitialized;
         Loaded -= OnLoaded;
@@ -151,13 +160,9 @@ public partial class MainWindow
             Forms.ToolTipIcon.Info);
     }
 
-    private void OnUpdateBalloonTipClicked(object? sender, EventArgs e)
-    {
-        if (_viewModel.OpenAvailableUpdateCommand.CanExecute(null))
-        {
-            _viewModel.OpenAvailableUpdateCommand.Execute(null);
-        }
-    }
+    private void OnRequestExitForUpdate(object? sender, EventArgs e) => Close();
+
+    private void OnUpdateBalloonTipClicked(object? sender, EventArgs e) => RestoreFromTray();
 
     public void RestoreFromTray()
     {
